@@ -1,5 +1,6 @@
 const crypto=require('node:crypto');
 const {buildAttendance,buildFlexibleAttendance}=require('./attendance-patterns');
+const {buildWeekendPlan}=require('./weekend-schedule');
 
 const RULES={people:20,attendance:22,night:7};
 const fail=message=>{throw Error(message);};
@@ -28,11 +29,13 @@ function assignNightsConstrained(roster,attendance,days,firstPreference,{rank,pr
   if(!search(0,0,0,0))return null;return {nightAt:path.map(mask=>new Set(roster.filter(id=>mask&bits.get(id))))};
 }
 
-function buildSmartPlan(db,month,rosterIds,{restMode='continuous'}={}){
+function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='continuous',shiftIds}={}){
+  if(mode==='weekend')return buildWeekendPlan(db,month,rosterIds,{shiftIds});
+  if(mode!=='rotation')fail('请选择有效智能排班模式');
   if(!['continuous','single'].includes(restMode))fail('请选择有效的轮休模式');
   if(typeof month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||Number(month.slice(0,4))<2000||Number(month.slice(0,4))>2099)fail('请选择有效排班月份（2000–2099）');
   if(!Array.isArray(rosterIds)||rosterIds.length!==20||new Set(rosterIds).size!==20||rosterIds.some(id=>!db.people.some(p=>p.id===id)))fail('智能排班必须选择20名不同的有效人员');
-  const roster=db.people.filter(p=>rosterIds.includes(p.id)).map(p=>p.id).sort(),months=db.smartMonths||{};
+  const roster=db.people.filter(p=>rosterIds.includes(p.id)).map(p=>p.id).sort(),months=Object.fromEntries(Object.entries(db.smartMonths||{}).filter(([,meta])=>meta.mode!=='weekend'));
   if(db.smartRoster?.length&&!sameSet(db.smartRoster,roster))fail('智能排班已有固定人员名单，请使用原来的20人名单');
   const [year,m]=month.split('-').map(Number),lastDate=new Date(Date.UTC(year,m,0)),days=lastDate.getUTCDate(),prevDate=new Date(Date.UTC(year,m-1,0)),nextDate=new Date(Date.UTC(year,m,1)),prevMonth=monthKey(prevDate),nextMonth=monthKey(nextDate),restDays=days-22;
   const exclusions=(db.smartExclusions||[]).filter(r=>roster.includes(r.personId)&&r.date.startsWith(month+'-')).sort((a,b)=>a.date.localeCompare(b.date)||a.personId.localeCompare(b.personId)),excludedByPerson=new Map(roster.map(id=>[id,Array.from({length:days},()=>new Set())])),peopleById=new Map(db.people.map(p=>[p.id,p]));

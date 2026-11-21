@@ -157,14 +157,14 @@ const server=http.createServer(async(req,res)=>{
         work.smartExclusions=[...work.smartExclusions.filter(r=>r.id!==rule.id),rule];
       }else return json(res,400,{error:'无效的班次排除操作'});
     }else if(p==='/api/smart/preview'||p==='/api/smart/publish'){
-      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{restMode:b.restMode??'continuous'});}catch(error){return json(res,400,{error:error.message});}
+      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{mode:b.mode??'rotation',restMode:b.restMode??'continuous',shiftIds:b.shiftIds});}catch(error){return json(res,400,{error:error.message});}
       if(p==='/api/smart/preview')return json(res,200,plan);
       if(b.signature!==plan.signature)return json(res,409,{error:'排班或人员数据已发生变化，请重新生成预览后确认'});
       if(plan.existingCount&&b.replace!==true)return json(res,409,{error:'本月已有所选人员的排班，须明确确认覆盖后才能应用'});
       const chosen=new Set(plan.roster),old=new Map(work.entries.filter(e=>chosen.has(e.personId)&&e.date.startsWith(plan.month+'-')).map(e=>[`${e.date}|${e.personId}`,e]));
       const generated=plan.entries.map(({date,personId,shiftId,note})=>{const prior=old.get(`${date}|${personId}`);return {id:prior?.shiftId===shiftId?prior.id:id(),date,personId,shiftId,note};});
-      const metadata={month:plan.month,roster:plan.roster,whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,bridgePersonId:plan.bridgePersonId,roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions};
-      const next={...work,smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
+      const metadata={month:plan.month,mode:plan.mode||'rotation',roster:plan.roster,...(plan.mode==='weekend'?{weekends:plan.weekends}:{whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,bridgePersonId:plan.bridgePersonId}),roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions};
+      const next={...work,smartRoster:plan.mode==='weekend'?work.smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
       saveScope(scope,next);return json(res,200,publicData(account,calendarId));
     }else if(p==='/api/entry'){
       if(b.action==='delete'){work.entries=work.entries.filter(e=>e.id!==b.id);}
