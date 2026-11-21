@@ -14,18 +14,25 @@ const roleName={white:'白班',night:'夜班',rest:'休息'};
 // rest block. A bounded backtracking search looks ahead to mandatory nights,
 // preventing an earlier optional assignment from blocking a later exclusion.
 // Every individual must work both shift types; prefer balanced night totals.
-function assignNightsConstrained(roster,attendance,days,firstPreference,{rank,priorNight,historyNight,blockedFirstNight,blockedFinalNight,excluded,preferStability=false}){
+function assignNightsConstrained(roster,attendance,days,firstPreference,{rank,priorNight,historyNight,blockedFirstNight,blockedFinalNight,excluded,preferStability=false,followGroups=[]}){
   const bits=new Map(roster.map((id,i)=>[id,1<<i])),pop=n=>{let c=0;for(;n;n&=n-1)c++;return c;};
   const full=(1<<roster.length)-1,work=[],eligible=[],mandatory=[],path=[],failed=new Set(),prefIndex=new Map(firstPreference.map((id,i)=>[id,i])),nightCounts=new Map(roster.map(id=>[id,0]));let visits=0;
   for(let d=0;d<days;d++){let working=0,allowed=0,required=0;for(const id of roster){const profile=attendance.get(id),bit=bits.get(id);if(profile.rest[d])continue;working|=bit;if(excluded(id,d,'white'))required|=bit;let canNight=!(d===0&&blockedFirstNight.has(id));for(let k=d;k<days&&!profile.rest[k];k++){if(excluded(id,k,'night')||(k===days-1&&blockedFinalNight.has(id)))canNight=false;}if(canNight)allowed|=bit;}if((required&~allowed)||pop(required)>7||pop(allowed)<7)return null;work.push(working);eligible.push(allowed);mandatory.push(required);}
+  const followLinks=work.map(w=>followGroups.flatMap(g=>g.followerIds.map(id=>[bits.get(g.leaderId),bits.get(id)])).filter(([a,b])=>(w&a)&&(w&b)));
+  let rankedMasks=0;const followMismatch=(mask,d)=>followLinks[d].reduce((n,[a,b])=>n+Number(!!(mask&a)!==!!(mask&b)),0);
   const viable=(mask,d)=>{let kept=mask;for(let next=d+1;next<days&&kept;next++){kept&=work[next];if((kept&~eligible[next])||pop(kept|mandatory[next])>7)return false;}return true;};
   const remaining=(id,d)=>{let n=0;while(d+n<days&&!attendance.get(id).rest[d+n])n++;return n;};
   const preference=(id,d)=>{if(d===0)return prefIndex.get(id)??100;const bit=bits.get(id);for(let k=d-1;k>=0;k--)if(work[k]&bit)return path[k]&bit?0:attendance.get(id).rest[d-1]?1:2;return 1;};
   const futureNight=Array(days+1).fill(0),futureWhite=Array(days+1).fill(0);for(let d=days-1;d>=0;d--){futureNight[d]=futureNight[d+1]|eligible[d];futureWhite[d]=futureWhite[d+1]|(work[d]&~mandatory[d]);}
   if(futureNight[0]!==full||futureWhite[0]!==full)return null;
   function search(d,previous,seenNight,seenWhite){if(d===days)return seenNight===full&&seenWhite===full;const needFirstNight=full&~seenNight&~futureNight[d+1],needFirstWhite=full&~seenWhite&~futureWhite[d+1];let needed=(previous&work[d])|mandatory[d]|needFirstNight,allowed=eligible[d]&~needFirstWhite;if((needed&~allowed)||pop(needed)>7||(needFirstWhite&~work[d])||pop(allowed)<7)return false;const key=d+':'+needed+':'+seenNight+':'+seenWhite;if(failed.has(key)||++visits>50000)return false;const projected=id=>nightCounts.get(id)+remaining(id,d)*0.65,overTarget=id=>Math.max(0,nightCounts.get(id)+remaining(id,d)-Math.ceil(days*7/roster.length)-3);const candidates=roster.filter(id=>(allowed&bits.get(id))&&!(needed&bits.get(id))).sort((a,b)=>d===0?preference(a,d)-preference(b,d)||rank.get(a)-rank.get(b):(preferStability?Number(overTarget(a)>0)-Number(overTarget(b)>0)||(preference(a,d)===0?0:1)-(preference(b,d)===0?0:1)||Number(!!(seenNight&bits.get(a)))-Number(!!(seenNight&bits.get(b)))||remaining(b,d)-remaining(a,d)||projected(a)-projected(b):projected(a)-projected(b)||preference(a,d)-preference(b,d))||priorNight(a)-priorNight(b)||historyNight(a)-historyNight(b)||rank.get(a)-rank.get(b));
-    function choose(start,left,mask){if(visits>50000)return false;if(left===0){if(!viable(mask,d))return false;const newNight=seenNight|mask,newWhite=seenWhite|(work[d]&~mask);if((newNight|futureNight[d+1])!==full||(newWhite|futureWhite[d+1])!==full)return false;path[d]=mask;for(const id of roster)if(mask&bits.get(id))nightCounts.set(id,nightCounts.get(id)+1);const result=search(d+1,mask,newNight,newWhite);if(result)return true;for(const id of roster)if(mask&bits.get(id))nightCounts.set(id,nightCounts.get(id)-1);return false;}for(let i=start;i<=candidates.length-left;i++)if(choose(i+1,left-1,mask|bits.get(candidates[i])))return true;return false;}
-    if(choose(0,7-pop(needed),needed))return true;failed.add(key);return false;}
+    function tryMask(mask){if(!viable(mask,d))return false;const newNight=seenNight|mask,newWhite=seenWhite|(work[d]&~mask);if((newNight|futureNight[d+1])!==full||(newWhite|futureWhite[d+1])!==full)return false;path[d]=mask;for(const id of roster)if(mask&bits.get(id))nightCounts.set(id,nightCounts.get(id)+1);const result=search(d+1,mask,newNight,newWhite);if(result)return true;for(const id of roster)if(mask&bits.get(id))nightCounts.set(id,nightCounts.get(id)-1);return false;}
+    function choose(start,left,mask){if(visits>50000)return false;if(left===0)return tryMask(mask);for(let i=start;i<=candidates.length-left;i++)if(choose(i+1,left-1,mask|bits.get(candidates[i])))return true;return false;}
+    // Rank complete day assignments by group alignment, then fall back to the
+    // ordinary feasible search if the soft preference exhausts its budget.
+    if(followGroups.length&&rankedMasks>150000)return false;
+    if(followLinks[d].length){const ranked=[];function collect(start,left,mask){if(rankedMasks>150000)return;if(left===0){rankedMasks++;ranked.push({mask,score:followMismatch(mask,d)});return;}for(let i=start;i<=candidates.length-left;i++)collect(i+1,left-1,mask|bits.get(candidates[i]));}collect(0,7-pop(needed),needed);ranked.sort((a,b)=>a.score-b.score);for(const {mask} of ranked){if(rankedMasks>150000)break;if(tryMask(mask))return true;}}
+    else if(choose(0,7-pop(needed),needed))return true;failed.add(key);return false;}
   if(!search(0,0,0,0))return null;return {nightAt:path.map(mask=>new Set(roster.filter(id=>mask&bits.get(id))))};
 }
 
@@ -34,6 +41,29 @@ function assignNightsConstrained(roster,attendance,days,firstPreference,{rank,pr
 function measureShiftChanges(roster,attendance,allocation,days){
  const byPerson=new Map();for(const id of roster){let previous='',changes=0,nights=0;for(let d=0;d<days;d++){if(attendance.get(id).rest[d])continue;const role=allocation.nightAt[d].has(id)?'night':'white';if(previous&&role!==previous)changes++;if(role==='night')nights++;previous=role;}byPerson.set(id,{changes,nights});}
  const stats=[...byPerson.values()],total=stats.reduce((n,s)=>n+s.changes,0),max=Math.max(...stats.map(s=>s.changes)),spread=Math.max(...stats.map(s=>s.nights))-Math.min(...stats.map(s=>s.nights));const target=days*7/roster.length,imbalance=stats.reduce((n,s)=>n+Math.max(0,Math.abs(s.nights-target)-3)**2,0);return {byPerson,total,max,score:total*100+max*8+imbalance*6+spread};
+}
+
+// Followers have independent rest days. Only dates where both people work
+// contribute to alignment; a specified or necessary different shift is allowed.
+function measureFollow(followGroups,attendance,allocation,days,month){
+  const exceptions=[],members=[];let shared=0,matched=0;
+  for(const g of followGroups)for(const personId of g.followerIds){let together=0,same=0;for(let d=0;d<days;d++){if(attendance.get(g.leaderId).rest[d]||attendance.get(personId).rest[d])continue;together++;const leaderRole=allocation.nightAt[d].has(g.leaderId)?'night':'white',role=allocation.nightAt[d].has(personId)?'night':'white';if(role===leaderRole)same++;else if(month)exceptions.push({date:`${month}-${String(d+1).padStart(2,'0')}`,leaderId:g.leaderId,personId,leaderRole,role});}shared+=together;matched+=same;members.push({leaderId:g.leaderId,personId,shared:together,matched:same});}
+  return {shared,matched,mismatched:shared-matched,members,exceptions};
+}
+
+// Improve a feasible assignment by exchanging opposite shifts over complete
+// work intervals. Swaps preserve daily night headcount and each person's rest
+// dates. Check both ends of the interval so nobody is moved directly from
+// night to white within the month; month boundaries and exclusions still hold.
+function improveFollow(roster,attendance,allocation,days,{followGroups,excluded,blockedFirstNight,blockedFinalNight}){
+  if(!followGroups.length)return allocation;
+  const roles=new Map(roster.map(id=>[id,Array.from({length:days},(_,d)=>attendance.get(id).rest[d]?'rest':allocation.nightAt[d].has(id)?'night':'white')])),links=followGroups.flatMap(g=>g.followerIds.map(id=>[g.leaderId,id])),nightCount=new Map(roster.map(id=>[id,roles.get(id).filter(r=>r==='night').length]));
+  const mismatch=(a,b)=>a!=='rest'&&b!=='rest'&&a!==b?1:0;
+  const borderValid=(id,row,start,end,role)=>!(start===0&&role==='night'&&blockedFirstNight.has(id))&&!(end===days-1&&role==='night'&&blockedFinalNight.has(id))&&!(start>0&&row[start-1]==='night'&&role==='white')&&!(end<days-1&&role==='night'&&row[end+1]==='white');
+  for(let pass=0;pass<25;pass++){let best=null;for(let i=0;i<roster.length;i++)for(let j=i+1;j<roster.length;j++){const a=roster[i],b=roster[j],rowA=roles.get(a),rowB=roles.get(b),affected=links.filter(link=>link.includes(a)||link.includes(b));if(!affected.length)continue;
+      for(let start=0;start<days;start++){const ra=rowA[start],rb=rowB[start];if(ra==='rest'||rb==='rest'||ra===rb)continue;let gain=0;for(let end=start;end<days&&rowA[end]===ra&&rowB[end]===rb;end++){if(excluded(a,end,rb)||excluded(b,end,ra))break;const before=id=>roles.get(id)[end],after=id=>id===a?rb:id===b?ra:before(id);for(const [leader,member] of affected)gain+=mismatch(before(leader),before(member))-mismatch(after(leader),after(member));const len=end-start+1,delta=ra==='night'?-len:len,na=nightCount.get(a)+delta,nb=nightCount.get(b)-delta;if(gain<=0||na<=0||na>=22||nb<=0||nb>=22||!borderValid(a,rowA,start,end,rb)||!borderValid(b,rowB,start,end,ra))continue;if(!best||gain>best.gain||(gain===best.gain&&len<best.len))best={a,b,start,end,ra,rb,gain,len,na,nb};}}
+    }if(!best)break;const {a,b,start,end,ra,rb,na,nb}=best;for(let d=start;d<=end;d++){roles.get(a)[d]=rb;roles.get(b)[d]=ra;}nightCount.set(a,na);nightCount.set(b,nb);}
+  return {nightAt:Array.from({length:days},(_,d)=>new Set(roster.filter(id=>roles.get(id)[d]==='night')))};
 }
 
 function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',maxWorkDays='auto',shiftIds,startAnchor}={}){
@@ -48,6 +78,7 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   const [year,m]=month.split('-').map(Number),lastDate=new Date(Date.UTC(year,m,0)),days=lastDate.getUTCDate(),prevDate=new Date(Date.UTC(year,m-1,0)),nextDate=new Date(Date.UTC(year,m,1)),prevMonth=monthKey(prevDate),nextMonth=monthKey(nextDate),restDays=days-22;
   const exclusions=(db.smartExclusions||[]).filter(r=>roster.includes(r.personId)&&r.date.startsWith(month+'-')).sort((a,b)=>a.date.localeCompare(b.date)||a.personId.localeCompare(b.personId)),excludedByPerson=new Map(roster.map(id=>[id,Array.from({length:days},()=>new Set())])),peopleById=new Map(db.people.map(p=>[p.id,p]));
   const restGroups=(db.smartRestGroups||[]).map(g=>({...g,personIds:g.personIds.filter(id=>roster.includes(id)).sort()})).filter(g=>g.personIds.length>=2).sort((a,b)=>a.id.localeCompare(b.id)),groupLabel=g=>g.personIds.map(id=>peopleById.get(id).name).join('、'),groupsAllow=ids=>restGroups.every(g=>g.personIds.filter(id=>ids.includes(id)).length<=1),hasConstraints=!!(exclusions.length||restGroups.length);
+  const followGroups=(db.smartFollowGroups||[]).filter(g=>roster.includes(g.leaderId)).map(g=>({...g,followerIds:g.followerIds.filter(id=>id!==g.leaderId&&roster.includes(id)).sort()})).filter(g=>g.followerIds.length).sort((a,b)=>a.id.localeCompare(b.id));
   for(const g of restGroups)if(g.personIds.length*restDays>days)fail(`不可同时轮休规则（${groupLabel(g)}）与本月每人${restDays}天休息冲突：同组休息总量超过本月天数，请缩小人员组合`);
   if(restGroups.length){const peers=new Map(roster.map(id=>[id,new Set()]));for(const g of restGroups)for(const id of g.personIds)for(const other of g.personIds)if(other!==id)peers.get(id).add(other);const limit=Math.floor(days/restDays)+1;function clique(ids,chosen=[]){if(chosen.length===limit)return chosen;if(chosen.length+ids.length<limit)return null;for(let i=0;i<=ids.length-(limit-chosen.length);i++){const id=ids[i],found=clique(ids.slice(i+1).filter(other=>peers.get(id).has(other)),[...chosen,id]);if(found)return found;}return null;}const conflict=clique(roster);if(conflict)fail(`多条不可同时轮休规则组合后产生冲突（${conflict.map(id=>peopleById.get(id).name).join('、')}）：互斥休息总量超过本月天数，请调整人员组合`);}
   for(const rule of exclusions){const d=Number(rule.date.slice(8))-1;if(d<0||d>=days||!Array.isArray(rule.roles)||rule.roles.some(r=>!roleName[r]))fail('存在无效班次排除规则，请检查');for(const role of rule.roles)excludedByPerson.get(rule.personId)[d].add(role);}
@@ -93,9 +124,12 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   function consider(profile,start){
     if(!profile)return false;const opts={rank,priorNight,historyNight,blockedFirstNight,blockedFinalNight,excluded,preferStability:single};let candidate=assignNightsConstrained(roster,profile,days,start.firstPreference,opts);
     if(!candidate&&single)candidate=assignNightsConstrained(roster,profile,days,start.firstPreference,{...opts,preferStability:false});
-    if(!candidate)return false;const score=single?measureShiftChanges(roster,profile,candidate,days).score:0;solutions++;
+    if(!candidate)return false;
+    const quality=c=>{const shifts=single||followGroups.length?measureShiftChanges(roster,profile,c,days).score:0;if(!followGroups.length)return shifts;const f=measureFollow(followGroups,profile,c,days);return f.mismatched*1000000+shifts;};
+    if(followGroups.length){const followOpts={...opts,followGroups},guided=assignNightsConstrained(roster,profile,days,start.firstPreference,followOpts);candidate=improveFollow(roster,profile,candidate,days,followOpts);if(guided){const adjusted=improveFollow(roster,profile,guided,days,followOpts);if(quality(adjusted)<quality(candidate))candidate=adjusted;}}
+    const score=quality(candidate);solutions++;
     if(score<bestScore){bestScore=score;attendance=profile;allocation=candidate;}
-    return !single||solutions>=5;
+    return (!single&&!followGroups.length)||solutions>=5;
   }
   // With rest-group constraints, flexible profiles are much cheaper than
   // exhaustively permuting the rigid template across many start combinations.
@@ -107,6 +141,7 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   const entries=[],stats=new Map(roster.map(id=>[id,{personId:id,white:0,night:0,rest:0,attendance:0}])),daily=[];
   for(let d=0;d<days;d++){const date=`${month}-${String(d+1).padStart(2,'0')}`,counts={date,white:0,night:0,rest:0};for(const personId of roster){const role=attendance.get(personId).rest[d]?'rest':allocation.nightAt[d].has(personId)?'night':'white',old=existingByKey.get(date+'|'+personId),st=stats.get(personId);if(excluded(personId,d,role))fail('内部校验失败：班次排除未满足');entries.push({date,personId,shiftId:roleShifts[role].id,role,note:old?.note||''});counts[role]++;st[role]++;if(role!=='rest')st.attendance++;}if(counts.night!==7||counts.white+counts.night+counts.rest!==20)fail('内部校验失败：每日班次人数异常');daily.push(counts);}
   for(let d=0;d<days;d++)if(!groupsAllow(roster.filter(id=>attendance.get(id).rest[d])))fail('内部校验失败：不可同时轮休规则未满足');
+  for(const id of roster){if(blockedFirstNight.has(id)&&allocation.nightAt[0].has(id)||blockedFinalNight.has(id)&&allocation.nightAt[days-1].has(id))fail('内部校验失败：跨月夜班交接异常');for(let d=1;d<days;d++)if(allocation.nightAt[d-1].has(id)&&!attendance.get(id).rest[d]&&!allocation.nightAt[d].has(id))fail('内部校验失败：月内夜班直接转白班');}
   const shiftQuality=measureShiftChanges(roster,attendance,allocation,days);
   for(const st of stats.values()){const profile=attendance.get(st.personId),quality=streakQuality(st.personId,profile);if(quality.maxWork>workLimit(st.personId)||quality.maxRest>4||st.attendance!==22||st.rest!==restDays||(restMode==='continuous'&&profile.singleRestDays)||!st.white||!st.night)fail('内部校验失败：个人出勤天数、白夜班混排或轮休异常');Object.assign(st,{group:'mixed',shiftChanges:shiftQuality.byPerson.get(st.personId).changes,restBlocks:profile.restBlocks,singleRestDays:profile.singleRestDays,minRestBlock:profile.minRestBlock,maxRestBlock:profile.maxRestBlock,maxWorkStreak:profile.maxWorkStreak,workLimit:workLimit(st.personId),boundaryWorkStreak:quality.maxWork,boundaryRestStreak:quality.maxRest});}
   const statsList=[...stats.values()],range=(field,list)=>({min:Math.min(...list.map(r=>r[field])),max:Math.max(...list.map(r=>r[field]))}),whiteRange=range('white',daily),restRange=range('rest',daily),summary={days,attendance:22,totalAttendance:440,restDays,totalRest:20*restDays,minRest:restDays,maxRest:restDays,night:7,minWhite:whiteRange.min,maxWhite:whiteRange.max,minDailyRest:restRange.min,maxDailyRest:restRange.max,singleRestDays:0,minRestBlock:Math.min(...statsList.map(s=>s.minRestBlock)),maxRestBlock:Math.max(...statsList.map(s=>s.maxRestBlock)),maxWorkStreak:Math.max(...statsList.map(s=>s.maxWorkStreak)),maxBoundaryWorkStreak:Math.max(...statsList.map(s=>s.boundaryWorkStreak)),maxBoundaryRestStreak:Math.max(...statsList.map(s=>s.boundaryRestStreak))};
@@ -114,8 +149,9 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
 
   if(exclusions.length&&(summary.maxRestBlock>3||summary.maxDailyRest>6||summary.minDailyRest<4))warnings.push('为满足指定班次排除，部分日期的白班／休息人数或连续休息长度已灵活调整；22天出勤和每日7名夜班仍严格满足。');
   const handover=before?{restIds:before.night.filter(id=>attendance.get(id).rest[0]),whiteIds:before.night.filter(id=>!attendance.get(id).rest[0])}:null;
-  summary.exclusionCount=exclusions.length;summary.restGroupCount=restGroups.length;summary.mixedCount=statsList.filter(s=>s.white>0&&s.night>0).length;summary.minPersonWhite=Math.min(...statsList.map(s=>s.white));summary.maxPersonWhite=Math.max(...statsList.map(s=>s.white));summary.minPersonNight=Math.min(...statsList.map(s=>s.night));summary.maxPersonNight=Math.max(...statsList.map(s=>s.night));const whiteGroup=statsList.filter(s=>s.white>=s.night).map(s=>s.personId),nightGroup=statsList.filter(s=>s.night>s.white).map(s=>s.personId),signature=crypto.createHash('sha256').update(JSON.stringify({month,roster,roleShifts,entries,existing,outsiders,before,next,daily,handover,summary,exclusions,restGroups})).digest('hex');
-  return {month,restMode,maxWorkDays,roster,entries,stats:statsList,daily,roleShifts,newShifts,whiteGroup,nightGroup,handover,previousDate:before?dayKey(prevDate):null,firstDay:entries.filter(e=>e.date===month+'-01'),summary,warnings,exclusions,restGroups,existingCount:existing.length,outsiderCount:outsiders.length,signature};
+  const followReport=measureFollow(followGroups,attendance,allocation,days,month);
+  summary.exclusionCount=exclusions.length;summary.followGroupCount=followGroups.length;summary.followMatched=followReport.matched;summary.followShared=followReport.shared;summary.followMismatchCount=followReport.mismatched;summary.restGroupCount=restGroups.length;summary.mixedCount=statsList.filter(s=>s.white>0&&s.night>0).length;summary.minPersonWhite=Math.min(...statsList.map(s=>s.white));summary.maxPersonWhite=Math.max(...statsList.map(s=>s.white));summary.minPersonNight=Math.min(...statsList.map(s=>s.night));summary.maxPersonNight=Math.max(...statsList.map(s=>s.night));const whiteGroup=statsList.filter(s=>s.white>=s.night).map(s=>s.personId),nightGroup=statsList.filter(s=>s.night>s.white).map(s=>s.personId),signature=crypto.createHash('sha256').update(JSON.stringify({month,roster,roleShifts,entries,existing,outsiders,before,next,daily,handover,summary,exclusions,restGroups,followGroups,followReport})).digest('hex');
+  return {month,restMode,maxWorkDays,roster,entries,stats:statsList,daily,roleShifts,newShifts,whiteGroup,nightGroup,handover,previousDate:before?dayKey(prevDate):null,firstDay:entries.filter(e=>e.date===month+'-01'),summary,warnings,exclusions,restGroups,followGroups,followReport,existingCount:existing.length,outsiderCount:outsiders.length,signature};
 }
 
 module.exports={buildSmartPlan,RULES};
