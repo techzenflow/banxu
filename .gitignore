@@ -1,5 +1,6 @@
 data/
 node_modules/
+node-compile-cache/
 .env
 .env.*
 !.env.example

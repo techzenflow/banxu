@@ -254,7 +254,8 @@ const server=http.createServer(async(req,res)=>{
       if(!validDate(b.date))return json(res,400,{error:'日期不正确'});const note=clean(b.note,1000);if(note)work.notes[b.date]=note;else delete work.notes[b.date];
     }else if(p==='/api/person'){
       if(b.action==='delete'){const reason=personRemovalReason(work,b.id);if(reason)return json(res,409,{error:'该人员'+reason+'，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
-      else {const name=clean(b.name,30);if(!name)return json(res,400,{error:'请输入姓名'});const v={id:b.id||id(),name,department:clean(b.department,30)};work.people=work.people.filter(x=>x.id!==v.id);work.people.push(v);}
+      else if(b.action==='reorder'){const current=work.people.map(p=>p.id);if(!Array.isArray(b.ids)||b.ids.length!==current.length||new Set(b.ids).size!==current.length||b.ids.some(id=>!current.includes(id)))return json(res,400,{error:'人员排序不正确，请刷新后重试'});if(!Array.isArray(b.expectedIds)||JSON.stringify(b.expectedIds)!==JSON.stringify(current))return json(res,409,{error:'人员顺序已变化，请刷新后重试'});const byId=new Map(work.people.map(p=>[p.id,p]));work.people=b.ids.map(id=>byId.get(id));}
+      else {const name=clean(b.name,30);if(!name)return json(res,400,{error:'请输入姓名'});const v={id:b.id||id(),name,department:clean(b.department,30)},index=work.people.findIndex(x=>x.id===v.id);if(index>=0)work.people=work.people.map((p,i)=>i===index?v:p);else work.people.push(v);}
     }else if(p==='/api/shift'){
       if(b.action==='delete'){if(work.entries.some(e=>e.shiftId===b.id))return json(res,409,{error:'该班次仍有排班记录，无法删除'});work.shifts=work.shifts.filter(x=>x.id!==b.id);}
       else if(b.action==='reorder'){if(!Array.isArray(b.ids)||b.ids.length!==work.shifts.length||new Set(b.ids).size!==work.shifts.length||b.ids.some(id=>!work.shifts.some(s=>s.id===id)))return json(res,400,{error:'班次排序不正确，请刷新后重试'});work.shifts=b.ids.map(id=>work.shifts.find(s=>s.id===id));}
