@@ -1,0 +1,71 @@
+const {restStats}=require('./rest-patterns');
+
+// Fixed monthly 22-day attendance templates. R=rest, W=attend (shift chosen
+// later). Every template has 20 rows, exactly 22 W per row, rest blocks >=2,
+// and exactly six people resting on the first two days for month handover.
+const TEMPLATES={
+  28:[
+    'RRWWWWWWRRWWWWWWWWRRWWWWWWWW','RRWWWWWWWWRRWWWWWWWWRRWWWWWW','RRWWWWWWRRWWWWWWWWRRWWWWWWWW','RRWWWWWWWRRWWWWWWWRRWWWWWWWW','RRWWWWWWWWRRWWWWWWWWRRWWWWWW','RRWWWWWWWWRRWWWWWWWWRRWWWWWW',
+    'WWRRWWWWWWWRRWWWWWWWWRRWWWWW','WWWWRRWWWWWWWWRRWWWWWWWWRRWW','WWWWWWRRWWWWWWWWRRWWWWWWWWRR','WWWWWWRRWWWWWWWWRRWWWWWWWWRR','WWRRWWWWWWWWRRWWWWWWWWRRWWWW','WWWWRRWWWWWWWWRRWWWRRWWWWWWW','WWWRRWWWWWWWWRRWWWWWWWWRRWWW','WWWWWWWRRWWWWWWWWRRWWWWWWWRR','WWWWWWWWRRWWWWRRWWWWWWWWRRWW','WWWWWRRWWWWWWWWRRWWWWWWWWRRW','WWWWRRWWWWWWWWRRWWWWWWWWRRWW','WWWWWWRRWWWWWWWWRRWWWWWWWWRR','WWRRWWWWWWWWRRWWWWWWWWRRWWWW','WWRRWWWWWWWWRRWWWWWWWWRRWWWW'],
+  29:[
+    'RRRWWWWWWRRWWWWWWWWRRWWWWWWWW','RRRWWWWWWRRWWWWWWWWRRWWWWWWWW','RRRWWWWWWWWRRWWWWWWWWRRWWWWWW','RRWWWWWWWRRWWWWWWWRRRWWWWWWWW','RRRWWWWWWWWRRWWWWWWRRWWWWWWWW','RRWWWWWWWWRRRWWWWWWWWRRWWWWWW',
+    'WWWRRRWWWWWWWRRWWWWWWRRWWWWWW','WWWWWWRRWWWWWWWWRRRWWWWWWWWRR','WWWWWWWWRRRWWWWWWRRWWWWRRWWWW','WWWWRRRWWWWWWWWRRWWWWWWWWRRWW','WWRRWWWWWWWRRWWWWWWWWRRRWWWWW','WWWWWWWRRWWWWWWRRWWWWWWWWRRRW','WWWWWWRRWWWWWWWWRRWWWWWWWWRRR','WWWWWWWWRRWWWRRWWWWWWWRRRWWWW','WWWRRWWWWWWRRWWWWWWRRRWWWWWWW','WWWWWWWRRWWWWWWWRRRWWWWWWWWRR','WWWWWWWRRWWWWWWWWRRWWWWWWWRRR','WWWRRWWWWWWWWRRRWWWWWWWRRWWWW','WWWWWRRWWWWWWRRRWWWWWWWWRRWWW','WWWWRRWWWWWWWRRRWWWWWWWWRRWWW'],
+  30:[
+    'RRWWWWWWRRWWWWWWRRWWWWWWRRWWWW','RRWWWWWWRRWWWWWRRWWWWWRRWWWWWW','RRWWWWRRWWWWWWRRWWWWWWRRWWWWWW','RRWWWWWWRRWWWWWWRRWWWWWWRRWWWW','RRWWWWWRRWWWWWRRWWWWWWRRWWWWWW','RRWWWWWRRWWWWWRRWWWWWWRRWWWWWW',
+    'WWRRWWWWRRWWWWWWRRWWWWWWRRWWWW','WWWRRWWWWWRRWWWWWWRRWWWWWRRWWW','WWWWWWRRWWWWWWRRWWWWWWRRWWRRWW','WWRRWWWWWWRRWWWWWWRRWWWWWWRRWW','WWRRWWWWWWRRWWWWRRWWWWWWRRWWWW','WWWWWRRWWWWWRRWWWWWWRRWWWWWWRR','WWWWRRWWWWWWRRWWWWWWRRWWWWWWRR','WWRRWWWWWWRRWWWWWWRRWWWWWWRRWW','WWWWRRWWWWWWRRWWWWWWRRWWWWWWRR','WWWWRRWWWWWWRRWWWWWWRRWWWWWWRR','WWWWWWRRWWWWWRRWWWWWRRWWWWWWRR','WWWWRRWWWWRRWWWWWWRRWWWWWWRRWW','WWRRWWWWWRRWWWWWWRRWWWWWRRWWWW','WWWWWWRRWWWWRRWWWWRRWWWWWWRRWW'],
+  31:[
+    'RRWWWWWWRRWWWWWWRRRWWWWWWRRWWWW','RRRWWWWWWRRWWWWWRRWWWWWRRWWWWWW','RRRWWWWWWRRWWWWWWRRWWWWWWRRWWWW','RRWWWWWWRRRWWWWWWRRWWWWWWRRWWWW','RRWWWWWWRRRWWWWWWRRWWWWWWRRWWWW','RRRWWWWRRWWWWWWRRWWWWWWRRWWWWWW',
+    'WWRRWWWWWWRRWWWWWWRRRWWWWWWRRWW','WWWWRRWWWWWWRRRWWWWWWRRWWWWWWRR','WWWWWRRWWWWWWRRWWWWWWRRWWWWWRRR','WWWWWRRWWWWWRRWWWWWRRRWWWRRWWWW','WWWWWWRRRWWWWWWRRWWWWWWRRWWWWRR','WWWWWRRRWWWWWWRRWWWWWRRWWWWWWRR','WWRRRWWWWWWRRWWWWWWRRWWWWWWRRWW','WWRRWWWRRWWWWWRRWWWWWWRRRWWWWWW','WWWWWRRRWWWWWRRWWWWRRWWWWWWRRWW','WWWRRWWWWRRRWWWRRWWWWWWRRWWWWWW','WWWWRRWWWWWRRWWWWWRRWWWRRRWWWWW','WWWWWWRRWWWWWRRWWWWWWRRWWWWWRRR','WWWRRWWWWWWRRRWWWWWWRRWWWWRRWWW','WWWRRWWWWWWRRWWWWWWRRWWWWWWRRRW']
+};
+
+function singleTemplate(days){const restDays=days-22,remaining=Array(20).fill(restDays),last=Array(20).fill(-3),rows=Array.from({length:20},()=>Array(days).fill('W')),total=20*restDays-12;for(let i=0;i<6;i++){rows[i][0]=rows[i][1]='R';remaining[i]-=2;last[i]=1;}
+  for(let d=2;d<days;d++){const left=days-d,slots=Math.floor((d-1)*total/(days-2))-Math.floor((d-2)*total/(days-2)),ids=Array.from({length:20},(_,i)=>i).filter(i=>remaining[i]>0).sort((a,b)=>Number(remaining[b]===left)-Number(remaining[a]===left)||(2*(d-last[b])+4*remaining[b])-(2*(d-last[a])+4*remaining[a])||a-b);for(const i of ids.slice(0,slots)){rows[i][d]='R';remaining[i]--;last[i]=d;}}
+  return rows.map(row=>row.join(''));
+}
+function compileAttendance(days,restMode='continuous'){const template=restMode==='single'&&TEMPLATES[days]?singleTemplate(days):TEMPLATES[days];if(!template||template.length!==20)throw Error('不支持的月份天数');const profiles=template.map((row,index)=>{if(row.length!==days||/[^RW]/.test(row))throw Error('出勤模板日期校验失败');const rest=row.split('').map(c=>c==='R'),quality=restStats(rest);if(rest.filter(v=>!v).length!==22||(restMode==='continuous'&&quality.singleRestDays)||quality.maxRestBlock>3)throw Error('出勤模板月出勤或休息模式不满足规则');const firstRest=rest.indexOf(true),lastRest=rest.lastIndexOf(true);return {index,rest,firstRest,lastRest,firstLength:rest[0]?row.match(/^R+/)[0].length:0,...quality};});const daily=Array.from({length:days},(_,i)=>profiles.filter(p=>p.rest[i]).length);if(daily[0]!==6||daily[1]!==6||daily.some(n=>n>6||n<4))throw Error('出勤模板每日人数校验失败');return profiles;}
+
+function matchProfiles(profiles,people,{priorWork,rank,endEligible,profileAllowed,variant}){
+  if(profiles.length!==people.length)return null;
+  people=people.slice().sort((a,b)=>(rank.get(a)??0)-(rank.get(b)??0));const n=people.length,states=Array(1<<n).fill(null);states[0]={score:0,ids:[]};
+  const permitted=profiles.map(profile=>people.map(id=>(!endEligible||!profile.rest.at(-1)||endEligible.has(id))&&profileAllowed(id,profile)));
+  for(let mask=0;mask<states.length;mask++){const current=states[mask];if(!current||current.ids.length===n)continue;const index=current.ids.length,profile=profiles[index];for(let i=0;i<n;i++){if(mask&(1<<i)||!permitted[index][i])continue;const id=people[i],prior=priorWork(id),streak=prior+profile.firstRest,excess=Math.max(0,streak-6),tie=variant?((profile.index+1)*(i+1)*(variant+7)%97):0,score=current.score+10000*excess*excess+100*streak*streak-prior*profile.firstLength+tie;const nextMask=mask|(1<<i);if(!states[nextMask]||score<states[nextMask].score)states[nextMask]={score,ids:[...current.ids,id]};}}
+  const result=states.at(-1);return result?profiles.map((profile,i)=>[result.ids[i],profile]):null;
+}
+
+function buildAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new Map(),endEligible=null,profileAllowed=()=>true,variant=0,restMode='continuous'}={}){const profiles=compileAttendance(days,restMode),first=new Set(firstRest),options={priorWork,rank,endEligible,profileAllowed,variant},off=matchProfiles(profiles.filter(p=>p.rest[0]),roster.filter(id=>first.has(id)),options),work=matchProfiles(profiles.filter(p=>!p.rest[0]),roster.filter(id=>!first.has(id)),options);return off&&work?new Map([...off,...work]):null;}
+
+// If the usual balanced templates cannot accommodate personal exclusions,
+// expand individual rest patterns rather than silently dropping a constraint.
+// Daily white staffing may vary more; fixed 22 attendance and contiguous
+// rest are still checked, and the night solver separately checks capacity.
+const flexibleCache=new Map();
+function flexibleProfiles(days){if(flexibleCache.has(days))return flexibleCache.get(days);const result=[],restDays=days-22;
+  function compose(remaining,blocks){if(remaining===0){gaps(blocks,0,22,[]);return;}for(let n=2;n<=remaining;n++)compose(remaining-n,[...blocks,n]);}
+  function gaps(blocks,index,remaining,parts){if(index===blocks.length+1){if(remaining!==0)return;let d=0,mask=0;for(let j=0;j<blocks.length;j++){d+=parts[j];for(let k=0;k<blocks[j];k++)mask|=1<<d++;}const rest=Array.from({length:days},(_,i)=>!!(mask&(1<<i))),quality=restStats(rest);result.push({index:result.length,mask,rest,firstRest:rest.indexOf(true),lastRest:rest.lastIndexOf(true),firstLength:rest[0]?blocks[0]:0,...quality});return;}const min=index===0||index===blocks.length?0:1;for(let n=min;n<=remaining;n++)gaps(blocks,index+1,remaining-n,[...parts,n]);}
+  compose(restDays,[]);flexibleCache.set(days,result);return result;}
+// In single-rest mode there are millions of possible combinations. A small
+// per-person dynamic program selects an exact quota of rest dates without
+// enumerating every binary schedule.
+function bestSingleProfile(days,id,{first,priorWork,endEligible,profileAllowed,excluded,forceRest,counts,target,old,variant}){const memo=new Map(),normalWork=days<30?5:4;
+  function solve(d,left,run,nightContinues,mixed){if(left<0||left>d+1)return null;if(d<0)return left===0&&mixed===3?{score:0,mask:0}:null;const key=[d,left,run,+nightContinues,mixed].join(':');if(memo.has(key))return memo.get(key);let best=null;
+    const mustRest=forceRest(id,d)||(d<2&&first);const cannotRest=excluded(id,d,'rest')||(d<2&&!first)||(d===days-1&&endEligible&&!endEligible.has(id));
+    for(const off of [false,true]){if((off&&cannotRest)||(!off&&mustRest)||(off&&counts[d]>=13))continue;let nextMixed=mixed,continues=true,nextRun=0;if(!off){continues=nightContinues&&!excluded(id,d,'night');if(excluded(id,d,'white')&&!continues)continue;if(!excluded(id,d,'white'))nextMixed|=1;if(continues)nextMixed|=2;nextRun=run+1;}
+      const tail=solve(d-1,left-(off?1:0),nextRun,continues,nextMixed);if(!tail)continue;const daily=counts[d]+Number(off),workCost=off?0:14*Math.max(0,nextRun-normalWork)**2+(d===0?3*Math.max(0,nextRun+priorWork-6)**2:0),tie=variant&&off?((d+1)*(variant+13)%17)/10:0,score=tail.score+8*(daily-target[d])**2+(old.rest[d]!==off?1:0)+workCost+tie;if(!best||score<best.score)best={score,mask:tail.mask|(off?1<<d:0)};
+    }memo.set(key,best);return best;}
+  const winner=solve(days-1,days-22,0,true,0);if(!winner)return null;const rest=Array.from({length:days},(_,d)=>!!(winner.mask&(1<<d))),row=rest.map(off=>off?'R':'W').join(''),p={index:0,rest,firstRest:rest.indexOf(true),lastRest:rest.lastIndexOf(true),firstLength:rest[0]?row.match(/^R+/)[0].length:0,...restStats(rest)};return profileAllowed(id,p)?p:null;
+}
+function buildFlexibleAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new Map(),endEligible=null,profileAllowed,affected,forceRest=()=>false,excluded=()=>false,variant=0,restMode='continuous'}){
+  const base=buildAttendance(days,roster,{firstRest,priorWork,rank,endEligible,variant,restMode});if(!base)return null;const first=new Set(firstRest),counts=Array.from({length:days},(_,d)=>roster.filter(id=>base.get(id).rest[d]).length),target=counts.map((n,d)=>Math.max(n,roster.filter(id=>forceRest(id,d)).length)),normalWork=days<30?8:6,all=restMode==='single'?[]:flexibleProfiles(days),ids=roster.filter(id=>affected.has(id)).sort((a,b)=>(rank.get(a)??0)-(rank.get(b)??0));
+  const order=ids.slice(variant%Math.max(1,ids.length)).concat(ids.slice(0,variant%Math.max(1,ids.length)));
+  function adjust(id){const old=base.get(id);for(let d=0;d<days;d++)if(old.rest[d])counts[d]--;let best=restMode==='single'?bestSingleProfile(days,id,{first:first.has(id),priorWork:priorWork(id),endEligible,profileAllowed,excluded,forceRest,counts,target,old,variant}):null,bestScore=Infinity;for(const p of all){if(p.rest[0]!==first.has(id)||p.rest[1]!==first.has(id)||(endEligible&&p.rest.at(-1)&&!endEligible.has(id))||!profileAllowed(id,p))continue;const boundary=priorWork(id)+p.firstRest;let score=18*Math.max(0,p.maxWorkStreak-normalWork)**2+10*Math.max(0,p.maxRestBlock-3)**2+3*Math.max(0,boundary-6)**2;
+      for(let d=0;d<days;d++){const count=counts[d]+(p.rest[d]?1:0);if(count>13){score=Infinity;break;}score+=8*(count-target[d])**2+(p.rest[d]!==old.rest[d]?1:0);}if(variant)score+=((Math.imul(p.mask||0,variant+31)>>>0)%101)/7;if(score<bestScore){best=p;bestScore=score;}}
+    if(!best){for(let d=0;d<days;d++)if(old.rest[d])counts[d]++;return false;}base.set(id,best);for(let d=0;d<days;d++)if(best.rest[d])counts[d]++;return true;
+  }
+  for(const id of order)if(!adjust(id))return null;
+  // Rebalance the unrequested rest days too, when otherwise too many people
+  // would rest together on dates with a large number of required absences.
+  if(counts.some((n,d)=>n>target[d]+1))for(const id of roster.filter(id=>!affected.has(id)).sort((a,b)=>(rank.get(a)??0)-(rank.get(b)??0)))if(base.get(id).rest.some((off,d)=>off&&counts[d]>target[d]))adjust(id);
+  return base;
+}
+
+module.exports={buildAttendance,buildFlexibleAttendance,compileAttendance};

@@ -1,0 +1,231 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const {buildSmartPlan}=require('./smart-schedule');
+const {HolidayStore,validYear}=require('./china-holidays');
+const root = process.env.SCHEDULE_DATA_DIR || path.join(__dirname, 'data');
+const dbPath = path.join(root, 'schedule.json');
+fs.mkdirSync(root, { recursive: true });
+const holidays=new HolidayStore(root);
+const hash = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
+const dateKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const id = () => crypto.randomUUID();
+function initial() {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const people = ['张晓雨','李明','王悦','陈晨','刘佳','赵宇'].map((name,i)=>({id:id(),name,department:i<3?'运营组':'服务组'}));
+  const shifts = [{id:id(),name:'早班',start:'08:00',end:'16:00',color:'blue'},{id:id(),name:'中班',start:'12:00',end:'20:00',color:'green'},{id:id(),name:'晚班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}];
+  const today = new Date(), entries = [];
+  for(let d=1;d<=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();d++) {
+    const date=dateKey(new Date(today.getFullYear(),today.getMonth(),d));
+    if(d%7===0) continue;
+    for(let j=0;j<2;j++) entries.push({id:id(),date,personId:people[(d+j*2)%people.length].id,shiftId:shifts[(d+j)%3].id,note:d===today.getDate()&&j===0?'交接班时核对设备与值班记录':''});
+  }
+  return {account:{username:'admin',salt,password:hash(process.env.ADMIN_PASSWORD||'Admin@123',salt)},people,shifts,entries,notes:{},swaps:[]};
+}
+let db = fs.existsSync(dbPath)? JSON.parse(fs.readFileSync(dbPath,'utf8')):initial();
+db.swaps ??= [];
+db.smartRoster ??= [];
+db.smartMonths ??= {};
+db.smartExclusions ??= [];
+db.calendars ??= [];
+function save(value=db){const tmp=dbPath+'.tmp';fs.writeFileSync(tmp,JSON.stringify(value,null,2));fs.renameSync(tmp,dbPath);}
+// Upgrade the original single administrator without changing their password
+// or touching any staff/schedule data.
+if(!Array.isArray(db.accounts)){
+  const legacy=db.account;db.accounts=[{id:id(),username:legacy.username,name:'系统管理员',salt:legacy.salt,password:legacy.password,role:'admin',active:true,owner:true,createdAt:new Date().toISOString(),lastLoginAt:null}];delete db.account;save();
+}else if(!fs.existsSync(dbPath))save();
+const sessions = new Map();
+const attempts = new Map();
+const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+const colors = ['blue','green','purple','orange','gray'];
+const clean=(s,n=100)=>typeof s==='string'?s.trim().slice(0,n):'';
+function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(value));}
+function read(req){return new Promise((resolve,reject)=>{let body='';req.on('data',x=>{body+=x;if(body.length>2e6){reject(new Error('数据过大'));req.destroy();}});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
+function token(req){return /(?:^|;\s*)sid=([a-f0-9]+)/.exec(req.headers.cookie||'')?.[1];}
+const usernameKey=s=>typeof s==='string'?s.trim().toLowerCase():'';
+const validPassword=p=>typeof p==='string'&&p.length>=8&&p.length<=200;
+function passwordMatches(account,password){return typeof password==='string'&&password.length<=200&&crypto.timingSafeEqual(Buffer.from(hash(password,account.salt),'hex'),Buffer.from(account.password,'hex'));}
+function accountInfo(a){return {id:a.id,username:a.username,name:a.name,role:a.role,active:a.active,owner:!!a.owner,createdAt:a.createdAt,lastLoginAt:a.lastLoginAt||null};}
+function currentAccount(t){const session=sessions.get(t);if(!session||session.expires<Date.now()){sessions.delete(t);return null;}const account=db.accounts.find(a=>a.id===session.accountId&&a.active);if(!account)sessions.delete(t);return account||null;}
+function revokeSessions(accountId,except){for(const [k,session] of sessions)if(session.accountId===accountId&&k!==except)sessions.delete(k);}
+const TEAM_CALENDAR='team';
+function scheduleData(source){const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[]}=source;return {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions};}
+function scopeFor(account,calendarId=TEAM_CALENDAR){
+  if(calendarId===TEAM_CALENDAR)return {id:TEAM_CALENDAR,name:'团队共享日历',kind:'team',canEdit:account.role==='admin',data:scheduleData(db)};
+  const calendar=db.calendars.find(c=>c.id===calendarId);if(!calendar)return null;
+  const owner=calendar.ownerId===account.id,shared=calendar.kind==='team',member=shared&&calendar.members?.find(m=>m.accountId===account.id);
+  if(!owner&&!member)return null;
+  return {id:calendar.id,name:calendar.name,kind:shared?'team':'private',canEdit:owner||member?.role==='edit',canManage:owner,createdAt:calendar.createdAt,...(shared&&owner?{members:calendar.members||[]}:{}),data:scheduleData(calendar.data)};
+}
+function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(members?{members}:{})};}
+function availableCalendars(account){return [calendarInfo(scopeFor(account)),...db.calendars.map(c=>scopeFor(account,c.id)).filter(Boolean).map(calendarInfo)];}
+function validCalendarMembers(members,ownerId){return Array.isArray(members)&&new Set(members.map(m=>m?.accountId)).size===members.length&&members.every(m=>m&&m.accountId!==ownerId&&['view','edit'].includes(m.role)&&db.accounts.some(a=>a.id===m.accountId&&a.active));}
+function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,...meta}])=>[month,meta]))};return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:accountInfo(account),...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
+function saveScope(scope,work){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};save(next);db=next;}
+function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[]};}
+function snapshot(entry,work){const person=work.people.find(p=>p.id===entry.personId),shift=work.shifts.find(s=>s.id===entry.shiftId);return {id:entry.id,date:entry.date,personId:entry.personId,personName:person?.name||'未知人员',shiftId:entry.shiftId,shiftName:shift?.name||'未知班次',start:shift?.start||'',end:shift?.end||'',note:entry.note||''};}
+function interval(entry,work){const shift=work.shifts.find(s=>s.id===entry.shiftId);if(!shift?.start||!shift.end)return null;const start=Date.parse(entry.date+'T'+shift.start+':00Z'),end=Date.parse(entry.date+'T'+shift.end+':00Z');return [start,end<=start?end+86400000:end];}
+function conflicts(entry,others,work){return others.some(e=>{if(e.personId!==entry.personId||e.id===entry.id)return false;if(e.date===entry.date)return true;const a=interval(entry,work),b=interval(e,work);return a&&b&&a[0]<b[1]&&b[0]<a[1];});}
+const server=http.createServer(async(req,res)=>{
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','same-origin');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  const url=new URL(req.url,'http://localhost'), p=url.pathname;
+  try{
+    if(!p.startsWith('/api/')){const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};const file=files[p];if(!file){res.writeHead(404);return res.end('Not found');}res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'public',file)));}
+    if(req.method!=='GET'&&req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`&&req.headers.origin!==`https://${req.headers.host}`)return json(res,403,{error:'请求来源不受信任'});
+    if(p==='/api/login'&&req.method==='POST'){
+      const b=await read(req), ip=req.socket.remoteAddress, a=attempts.get(ip)||{count:0,time:Date.now()};if(Date.now()-a.time>600000){a.count=0;a.time=Date.now();}if(a.count>=10)return json(res,429,{error:'尝试次数过多，请十分钟后再试'});
+      const account=db.accounts.find(u=>usernameKey(u.username)===usernameKey(b.username));
+      if(!account||!account.active||!passwordMatches(account,b.password)){a.count++;attempts.set(ip,a);return json(res,401,{error:'账号或密码错误，或账号已停用'});}
+      attempts.delete(ip);account.lastLoginAt=new Date().toISOString();save();const t=crypto.randomBytes(32).toString('hex');sessions.set(t,{accountId:account.id,expires:Date.now()+86400000});return json(res,200,publicData(account),{'Set-Cookie':`sid=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400`});
+    }
+    const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
+    if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});}
+    const calendarId=req.headers['x-calendar-id']||TEAM_CALENDAR;let scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
+    if(p==='/api/data'&&req.method==='GET')return json(res,200,publicData(account,calendarId));
+    if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+    const b=await read(req);account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
+    if(p==='/api/accounts'&&account.role!=='admin')return json(res,403,{error:'仅管理员可以管理登录账号'});
+    if(p==='/api/holidays/sync'&&account.role!=='admin')return json(res,403,{error:'仅管理员可以同步公共节假日数据'});
+    if(!['/api/password','/api/accounts','/api/calendars','/api/holidays/sync'].includes(p)&&!scope.canEdit)return json(res,403,{error:'当前账号仅有查看权限，请联系管理员'});
+    if(p==='/api/holidays/sync'){
+      if(!validYear(b.year))return json(res,400,{error:'请选择2025–2099年的有效年份'});
+      const syncResult=await holidays.syncYear(b.year);account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});if(!scopeFor(account,calendarId))return json(res,404,{error:'日历不存在或无访问权限'});return json(res,200,{...publicData(account,calendarId),syncResult});
+    }
+    const work=structuredClone(scope.data);
+    if(p==='/api/password'){
+      if(!passwordMatches(account,b.old))return json(res,400,{error:'原密码不正确'});
+      if(!validPassword(b.password))return json(res,400,{error:'新密码需为8至200个字符'});
+      account.salt=crypto.randomBytes(16).toString('hex');account.password=hash(b.password,account.salt);revokeSessions(account.id,t);save();return json(res,200,publicData(account,calendarId));
+    }else if(p==='/api/calendars'){
+      const name=clean(b.name,40);if(!name)return json(res,400,{error:'请输入日历名称'});
+      if(db.calendars.some(c=>c.ownerId===account.id&&c.name===name&&!(['rename','share'].includes(b.action)&&c.id===b.id)))return json(res,409,{error:'你已经有同名日历'});
+      if(b.action==='create'){
+        if(db.calendars.filter(c=>c.ownerId===account.id).length>=50)return json(res,400,{error:'每个账号最多建立50个日历'});
+        const shared=b.kind==='team';if(shared&&account.role!=='admin')return json(res,403,{error:'仅管理员可以创建团队日历'});
+        if(shared&&!validCalendarMembers(b.members,account.id))return json(res,400,{error:'请选择有效且已启用的共享成员及权限'});
+        const calendar={id:id(),ownerId:account.id,name,kind:shared?'team':'private',...(shared?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{}),createdAt:new Date().toISOString(),data:emptyCalendar(account,b.includeSelf!==false)};
+        const next={...db,calendars:[...db.calendars,calendar]};save(next);db=next;return json(res,200,publicData(account,calendar.id));
+      }else if(b.action==='rename'||b.action==='share'){
+        const calendar=db.calendars.find(c=>c.id===b.id&&c.ownerId===account.id);if(!calendar)return json(res,404,{error:'日历不存在或无访问权限'});
+        if(b.action==='share'&&(calendar.kind!=='team'||account.role!=='admin'))return json(res,403,{error:'仅团队日历创建者可管理共享成员'});
+        if(b.action==='share'&&!validCalendarMembers(b.members,account.id))return json(res,400,{error:'请选择有效且已启用的共享成员及权限'});
+        const next={...db,calendars:db.calendars.map(c=>c.id===calendar.id?{...c,name,...(b.action==='share'?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{})}:c)};save(next);db=next;return json(res,200,publicData(account,calendarId));
+      }else return json(res,400,{error:'无效的日历管理操作'});
+    }else if(p==='/api/accounts'){
+      const action=b.action,roles=['admin','viewer'];let changed, invalidate=false;
+      if(action==='create'){
+        const username=typeof b.username==='string'?b.username.trim():'';
+        if(!/^[\p{L}\p{N}][\p{L}\p{N}_.-]{1,31}$/u.test(username))return json(res,400,{error:'账号需为2至32个字母、数字、中文、下划线、点或短横线，且须以字母或数字开头'});
+        if(db.accounts.some(a=>usernameKey(a.username)===usernameKey(username)))return json(res,409,{error:'此账号已存在'});
+        if(!roles.includes(b.role)||!validPassword(b.password))return json(res,400,{error:'请选择有效角色并设置8至200个字符的密码'});
+        const salt=crypto.randomBytes(16).toString('hex');changed={id:id(),username,name:clean(b.name,30)||username,salt,password:hash(b.password,salt),role:b.role,active:true,owner:false,createdAt:new Date().toISOString(),lastLoginAt:null};
+      }else{
+        const target=db.accounts.find(a=>a.id===b.id);if(!target)return json(res,404,{error:'账号不存在'});
+        if(target.owner&&target.id!==account.id)return json(res,403,{error:'不能修改系统所有者账号'});
+        changed={...target};
+        if(action==='update'){
+          if(!roles.includes(b.role))return json(res,400,{error:'请选择有效角色'});
+          if((target.owner||target.id===account.id)&&b.role!=='admin')return json(res,400,{error:'不能降低当前或系统所有者的管理员权限'});
+          changed.name=clean(b.name,30)||target.username;changed.role=b.role;invalidate=changed.role!==target.role;
+        }else if(action==='status'){
+          if(target.owner||target.id===account.id)return json(res,400,{error:'不能停用当前账号或系统所有者账号'});
+          if(typeof b.active!=='boolean')return json(res,400,{error:'请选择有效状态'});changed.active=b.active;invalidate=changed.active!==target.active;
+        }else if(action==='reset'){
+          if(target.id===account.id)return json(res,400,{error:'请在系统设置中修改自己的密码'});
+          if(!validPassword(b.password))return json(res,400,{error:'新密码需为8至200个字符'});
+          changed.salt=crypto.randomBytes(16).toString('hex');changed.password=hash(b.password,changed.salt);invalidate=true;
+        }else return json(res,400,{error:'无效的账号管理操作'});
+      }
+      const accounts=action==='create'?[...db.accounts,changed]:db.accounts.map(a=>a.id===changed.id?changed:a),next={...db,accounts};save(next);db=next;
+      if(invalidate)revokeSessions(changed.id);return json(res,200,publicData(db.accounts.find(a=>a.id===account.id),calendarId));
+    }else if(p==='/api/people-bulk'){
+      if(!Array.isArray(b.names)||b.names.length<1||b.names.length>100)return json(res,400,{error:'每次请输入1至100名人员'});
+      const names=b.names.map(n=>clean(n,30)).filter(Boolean),department=clean(b.department,30);
+      const fresh=[...new Set(names)].filter(name=>!work.people.some(p=>p.name===name));
+      if(!fresh.length)return json(res,400,{error:'没有可添加的新姓名（同名人员请单独添加）'});
+      work.people.push(...fresh.map(name=>({id:id(),name,department})));
+    }else if(p==='/api/smart/exclusions'){
+      if(b.action==='delete'){if(!work.smartExclusions.some(r=>r.id===b.id))return json(res,404,{error:'排除规则不存在'});work.smartExclusions=work.smartExclusions.filter(r=>r.id!==b.id);}
+      else if(b.action==='save'){
+        if(!validDate(b.date)||Number(b.date.slice(0,4))<2000||Number(b.date.slice(0,4))>2099||!work.people.some(p=>p.id===b.personId)||(work.smartRoster.length&&!work.smartRoster.includes(b.personId)))return json(res,400,{error:'请选择智能排班名单中的有效人员和日期'});
+        if(!Array.isArray(b.roles)||b.roles.some(r=>!['white','night','rest'].includes(r))||new Set(b.roles).size!==b.roles.length||b.roles.length<1||b.roles.length>2)return json(res,400,{error:'请至少排除一个班次，不能同时排除白班、夜班及休息'});
+        if(b.id&&!work.smartExclusions.some(r=>r.id===b.id))return json(res,404,{error:'排除规则不存在'});
+        if(work.smartExclusions.some(r=>r.id!==b.id&&r.date===b.date&&r.personId===b.personId))return json(res,409,{error:'该人员当天已有排除规则，请编辑原规则'});
+        const rule={id:b.id||id(),date:b.date,personId:b.personId,roles:['white','night','rest'].filter(r=>b.roles.includes(r)),reason:clean(b.reason,200)};
+        work.smartExclusions=[...work.smartExclusions.filter(r=>r.id!==rule.id),rule];
+      }else return json(res,400,{error:'无效的班次排除操作'});
+    }else if(p==='/api/smart/preview'||p==='/api/smart/publish'){
+      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{restMode:b.restMode??'continuous'});}catch(error){return json(res,400,{error:error.message});}
+      if(p==='/api/smart/preview')return json(res,200,plan);
+      if(b.signature!==plan.signature)return json(res,409,{error:'排班或人员数据已发生变化，请重新生成预览后确认'});
+      if(plan.existingCount&&b.replace!==true)return json(res,409,{error:'本月已有所选人员的排班，须明确确认覆盖后才能应用'});
+      const chosen=new Set(plan.roster),old=new Map(work.entries.filter(e=>chosen.has(e.personId)&&e.date.startsWith(plan.month+'-')).map(e=>[`${e.date}|${e.personId}`,e]));
+      const generated=plan.entries.map(({date,personId,shiftId,note})=>{const prior=old.get(`${date}|${personId}`);return {id:prior?.shiftId===shiftId?prior.id:id(),date,personId,shiftId,note};});
+      const metadata={month:plan.month,roster:plan.roster,whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,bridgePersonId:plan.bridgePersonId,roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions};
+      const next={...work,smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
+      saveScope(scope,next);return json(res,200,publicData(account,calendarId));
+    }else if(p==='/api/entry'){
+      if(b.action==='delete'){work.entries=work.entries.filter(e=>e.id!==b.id);}
+      else {if(!validDate(b.date)||!work.people.some(x=>x.id===b.personId)||!work.shifts.some(x=>x.id===b.shiftId))return json(res,400,{error:'请选择有效日期、人员和班次'});
+        const dates=[b.date];if(b.endDate){if(!validDate(b.endDate)||b.endDate<b.date)return json(res,400,{error:'结束日期不正确'});let d=new Date(b.date+'T00:00:00Z');while(d.toISOString().slice(0,10)<b.endDate){d.setUTCDate(d.getUTCDate()+1);dates.push(d.toISOString().slice(0,10));if(dates.length>93)return json(res,400,{error:'批量排班最多93天'});}}
+        if(dates.some(date=>work.entries.some(e=>e.date===date&&e.personId===b.personId&&e.id!==b.id)))return json(res,409,{error:'该人员在所选日期已有排班，请先调整原排班'});
+        const previous=work.entries.find(e=>e.id===b.id);
+        if(b.id) work.entries=work.entries.filter(e=>e.id!==b.id);for(const date of dates){const sameSlot=previous&&dates.length===1&&previous.date===date&&previous.personId===b.personId&&previous.shiftId===b.shiftId;work.entries.push({id:sameSlot?previous.id:id(),date,personId:b.personId,shiftId:b.shiftId,note:clean(b.note,1000)});}
+      }
+    }else if(p==='/api/swap'){
+      const source=work.entries.find(e=>e.id===b.sourceId),reason=clean(b.reason,1000);
+      if(!source||source.personId!==b.sourcePersonId)return json(res,409,{error:'原排班已发生变化，请刷新后重新选择'});
+      if(!reason)return json(res,400,{error:'请填写换班原因'});
+      let original=[source], changed=[];
+      if(b.type==='exchange'){
+        const target=work.entries.find(e=>e.id===b.targetId);
+        if(!target||target.personId!==b.targetPersonId)return json(res,409,{error:'对方排班已发生变化，请刷新后重新选择'});
+        if(source.id===target.id||source.personId===target.personId)return json(res,400,{error:'请选择另一名人员的排班进行互换'});
+        original.push(target);changed=[{...source,personId:target.personId},{...target,personId:source.personId}];
+      }else if(b.type==='cover'){
+        if(source.personId===b.targetPersonId||!work.people.some(p=>p.id===b.targetPersonId))return json(res,400,{error:'请选择其他有效人员替班'});
+        changed=[{...source,personId:b.targetPersonId}];
+        // Smart rosters explicitly record rest. Swap the rest slot with the
+        // covered work slot to preserve daily white/night/rest coverage counts.
+        const smart=work.smartMonths[source.date.slice(0,7)],restShiftId=smart?.roleShiftIds?.rest;
+        const restSlot=work.entries.find(e=>e.personId===b.targetPersonId&&e.date===source.date&&e.shiftId===restShiftId);
+        if(restSlot&&smart.roster.includes(source.personId)&&smart.roster.includes(b.targetPersonId)&&source.shiftId!==restShiftId){original.push(restSlot);changed.push({...restSlot,personId:source.personId});}
+      }else return json(res,400,{error:'请选择有效换班方式'});
+      const others=work.entries.filter(e=>!original.some(o=>o.id===e.id));
+      const combined=[...others,...changed];
+      if(changed.some(e=>conflicts(e,combined,work)))return json(res,409,{error:'换班后存在同日排班或跨夜班次时间冲突，请选择其他人员或班次'});
+      const record={id:id(),type:b.type,reason,operator:account.username,createdAt:new Date().toISOString(),before:original.map(e=>snapshot(e,work)),after:changed.map(e=>snapshot(e,work))};
+      const next={...work,entries:work.entries.map(e=>changed.find(c=>c.id===e.id)||e),swaps:[...work.swaps,record]};
+      saveScope(scope,next);return json(res,200,publicData(account,calendarId));
+    }else if(p==='/api/note'){
+      if(!validDate(b.date))return json(res,400,{error:'日期不正确'});const note=clean(b.note,1000);if(note)work.notes[b.date]=note;else delete work.notes[b.date];
+    }else if(p==='/api/person'){
+      if(b.action==='delete'){if(work.entries.some(e=>e.personId===b.id)||work.smartRoster.includes(b.id)||work.smartExclusions.some(r=>r.personId===b.id))return json(res,409,{error:'该人员仍有排班记录、排除规则或属于固定智能排班名单，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
+      else {const name=clean(b.name,30);if(!name)return json(res,400,{error:'请输入姓名'});const v={id:b.id||id(),name,department:clean(b.department,30)};work.people=work.people.filter(x=>x.id!==v.id);work.people.push(v);}
+    }else if(p==='/api/shift'){
+      if(b.action==='delete'){if(work.entries.some(e=>e.shiftId===b.id))return json(res,409,{error:'该班次仍有排班记录，无法删除'});work.shifts=work.shifts.filter(x=>x.id!==b.id);}
+      else if(b.action==='reorder'){if(!Array.isArray(b.ids)||b.ids.length!==work.shifts.length||new Set(b.ids).size!==work.shifts.length||b.ids.some(id=>!work.shifts.some(s=>s.id===id)))return json(res,400,{error:'班次排序不正确，请刷新后重试'});work.shifts=b.ids.map(id=>work.shifts.find(s=>s.id===id));}
+      else {const name=clean(b.name,30),time=/^([01]\d|2[0-3]):[0-5]\d$/;if(!name||!colors.includes(b.color)||!((!b.start&&!b.end)||(time.test(b.start)&&time.test(b.end)&&b.start!==b.end)))return json(res,400,{error:'请填写有效班次信息'});const v={id:b.id||id(),name,start:b.start||'',end:b.end||'',color:b.color},index=work.shifts.findIndex(s=>s.id===v.id);if(index>=0)work.shifts=work.shifts.map((s,i)=>i===index?v:s);else work.shifts.push(v);}
+    }else if(p==='/api/demo-clear'){work.entries=[];work.notes={};work.smartRoster=[];work.smartMonths={};}
+    else return json(res,404,{error:'未找到接口'});
+    saveScope(scope,work);return json(res,200,publicData(account,calendarId));
+  }catch(error){console.error(error.message);if(!res.headersSent)json(res,400,{error:'操作失败，请检查输入后重试'});}
+});
+const listenPort=Number(process.env.PORT)||3000;
+let fallbackPort=false;
+server.on('error',error=>{
+  if(!process.env.PORT&&!fallbackPort&&['EADDRINUSE','EACCES'].includes(error.code)){
+    fallbackPort=true;
+    console.warn('3000端口不可用，尝试备用端口3001。');
+    server.listen(3001,'127.0.0.1');
+  }else{console.error('排班日历启动失败：'+error.message);process.exitCode=1;}
+});
+server.once('listening',()=>{
+  const address='http://127.0.0.1:'+server.address().port;
+  console.log('排班日历已启动：'+address);
+  if(process.argv.includes('--open')&&process.platform==='win32')require('node:child_process').execFile('rundll32.exe',['url.dll,FileProtocolHandler',address],{windowsHide:true},()=>{});
+  if(process.env.HOLIDAY_AUTO_SYNC!=='0'){const check=()=>holidays.syncMissingYears().catch(()=>console.warn('节假日后台同步暂不可用'));check();setInterval(check,86400000).unref();}
+});
+server.listen(listenPort,'127.0.0.1');

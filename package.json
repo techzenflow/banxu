@@ -1,0 +1,1 @@
+{"name":"shift-calendar","version":"1.0.0","private":true,"scripts":{"start":"node server.js","check":"node --check server.js && node --check smart-schedule.js && node --check attendance-patterns.js && node --check rest-patterns.js && node --check china-holidays.js && node --check public/app.js","test":"node smoke-test.js"}}
