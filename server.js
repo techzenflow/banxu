@@ -236,7 +236,14 @@ const server=http.createServer(async(req,res)=>{
       if(b.action==='delete'){if(work.entries.some(e=>e.shiftId===b.id))return json(res,409,{error:'该班次仍有排班记录，无法删除'});work.shifts=work.shifts.filter(x=>x.id!==b.id);}
       else if(b.action==='reorder'){if(!Array.isArray(b.ids)||b.ids.length!==work.shifts.length||new Set(b.ids).size!==work.shifts.length||b.ids.some(id=>!work.shifts.some(s=>s.id===id)))return json(res,400,{error:'班次排序不正确，请刷新后重试'});work.shifts=b.ids.map(id=>work.shifts.find(s=>s.id===id));}
       else {const name=clean(b.name,30),time=/^([01]\d|2[0-3]):[0-5]\d$/;if(!name||!colors.includes(b.color)||!((!b.start&&!b.end)||(time.test(b.start)&&time.test(b.end)&&b.start!==b.end)))return json(res,400,{error:'请填写有效班次信息'});const v={id:b.id||id(),name,start:b.start||'',end:b.end||'',color:b.color},index=work.shifts.findIndex(s=>s.id===v.id);if(index>=0)work.shifts=work.shifts.map((s,i)=>i===index?v:s);else work.shifts.push(v);}
-    }else if(p==='/api/demo-clear'){work.entries=[];work.notes={};work.smartRoster=[];work.smartMonths={};}
+    }else if(p==='/api/demo-clear'){
+      if(typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||!['preview','clear'].includes(b.action))return json(res,400,{error:'请选择需要清除的具体月份，不支持清空所有月份'});
+      const prefix=b.month+'-',monthEntries=work.entries.filter(e=>e.date.startsWith(prefix)),monthNotes=Object.entries(work.notes).filter(([date])=>date.startsWith(prefix)),monthMeta=work.smartMonths[b.month]||null,clearExclusions=b.clearExclusions===true,monthExclusions=clearExclusions?work.smartExclusions.filter(r=>r.date.startsWith(prefix)):[];
+      const summary={month:b.month,entries:monthEntries.length,notes:monthNotes.length,smartPlan:!!monthMeta,exclusions:monthExclusions.length,clearExclusions},signature=crypto.createHash('sha256').update(JSON.stringify({calendarId,summary,monthEntries,monthNotes,monthMeta,monthExclusions})).digest('hex');
+      if(b.action==='preview')return json(res,200,{...summary,signature});
+      if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'清除范围已变化或未确认，请重新预览后确认'});
+      work.entries=work.entries.filter(e=>!e.date.startsWith(prefix));work.notes=Object.fromEntries(Object.entries(work.notes).filter(([date])=>!date.startsWith(prefix)));delete work.smartMonths[b.month];if(clearExclusions)work.smartExclusions=work.smartExclusions.filter(r=>!r.date.startsWith(prefix));
+    }
     else return json(res,404,{error:'未找到接口'});
     saveScope(scope,work);return json(res,200,publicData(account,calendarId));
   }catch(error){console.error(error.message);if(!res.headersSent)json(res,400,{error:'操作失败，请检查输入后重试'});}
