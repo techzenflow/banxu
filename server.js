@@ -51,6 +51,8 @@ function currentAccount(t){const session=sessions.get(t);if(!session||session.ex
 function revokeSessions(accountId,except){for(const [k,session] of sessions)if(session.accountId===accountId&&k!==except)sessions.delete(k);}
 const TEAM_CALENDAR='team';
 function scheduleData(source){const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[]}=source;return {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions};}
+function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
+function validPersonFields(p){return p&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.trim().length<=30&&typeof p.department==='string'&&p.department.trim().length<=30;}
 function scopeFor(account,calendarId=TEAM_CALENDAR){
   if(calendarId===TEAM_CALENDAR)return {id:TEAM_CALENDAR,name:'团队共享日历',kind:'team',canEdit:account.role==='admin',data:scheduleData(db)};
   const calendar=db.calendars.find(c=>c.id===calendarId);if(!calendar)return null;
@@ -140,6 +142,13 @@ const server=http.createServer(async(req,res)=>{
       }
       const accounts=action==='create'?[...db.accounts,changed]:db.accounts.map(a=>a.id===changed.id?changed:a),next={...db,accounts};save(next);db=next;
       if(invalidate)revokeSessions(changed.id);return json(res,200,publicData(db.accounts.find(a=>a.id===account.id),calendarId));
+    }else if(p==='/api/people-batch'){
+      const {adds,updates,deletes}=b;if(![adds,updates,deletes].every(Array.isArray)||adds.length+updates.length+deletes.length<1||adds.length+updates.length+deletes.length>500)return json(res,400,{error:'每次批量编辑需包含1至500项变更'});
+      if([...adds,...updates].some(p=>!validPersonFields(p))||[...updates,...deletes].some(p=>!p||typeof p.id!=='string'||!validPersonFields(p.previous)))return json(res,400,{error:'请填写有效姓名及部门（各不超过30个字符）'});
+      const changed=[...updates,...deletes],ids=changed.map(p=>p.id);if(new Set(ids).size!==ids.length)return json(res,400,{error:'同一人员不能同时修改或删除'});
+      const current=new Map(work.people.map(p=>[p.id,p]));for(const item of changed){const old=current.get(item.id);if(!old||old.name!==item.previous.name||(old.department||'')!==item.previous.department)return json(res,409,{error:'人员资料已在其他操作中发生变化，请关闭批量编辑并刷新后重试'});}
+      for(const item of deletes){const reason=personRemovalReason(work,item.id);if(reason)return json(res,409,{error:`无法删除「${current.get(item.id).name}」：${reason}。本次批量编辑未保存任何变更。`});}
+      const deleted=new Set(deletes.map(p=>p.id)),updated=new Map(updates.map(p=>[p.id,{name:p.name.trim(),department:p.department.trim()}]));work.people=work.people.filter(p=>!deleted.has(p.id)).map(p=>updated.has(p.id)?{...p,...updated.get(p.id)}:p).concat(adds.map(p=>({id:id(),name:p.name.trim(),department:p.department.trim()})));
     }else if(p==='/api/people-bulk'){
       if(!Array.isArray(b.names)||b.names.length<1||b.names.length>100)return json(res,400,{error:'每次请输入1至100名人员'});
       const names=b.names.map(n=>clean(n,30)).filter(Boolean),department=clean(b.department,30);
@@ -202,7 +211,7 @@ const server=http.createServer(async(req,res)=>{
     }else if(p==='/api/note'){
       if(!validDate(b.date))return json(res,400,{error:'日期不正确'});const note=clean(b.note,1000);if(note)work.notes[b.date]=note;else delete work.notes[b.date];
     }else if(p==='/api/person'){
-      if(b.action==='delete'){if(work.entries.some(e=>e.personId===b.id)||work.smartRoster.includes(b.id)||work.smartExclusions.some(r=>r.personId===b.id))return json(res,409,{error:'该人员仍有排班记录、排除规则或属于固定智能排班名单，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
+      if(b.action==='delete'){const reason=personRemovalReason(work,b.id);if(reason)return json(res,409,{error:'该人员'+reason+'，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
       else {const name=clean(b.name,30);if(!name)return json(res,400,{error:'请输入姓名'});const v={id:b.id||id(),name,department:clean(b.department,30)};work.people=work.people.filter(x=>x.id!==v.id);work.people.push(v);}
     }else if(p==='/api/shift'){
       if(b.action==='delete'){if(work.entries.some(e=>e.shiftId===b.id))return json(res,409,{error:'该班次仍有排班记录，无法删除'});work.shifts=work.shifts.filter(x=>x.id!==b.id);}
