@@ -28,6 +28,7 @@ db.swaps ??= [];
 db.smartRoster ??= [];
 db.smartMonths ??= {};
 db.smartExclusions ??= [];
+db.smartRestGroups ??= [];
 db.calendars ??= [];
 function save(value=db){const tmp=dbPath+'.tmp';fs.writeFileSync(tmp,JSON.stringify(value,null,2));fs.renameSync(tmp,dbPath);}
 // Upgrade the original single administrator without changing their password
@@ -50,8 +51,8 @@ function accountInfo(a){return {id:a.id,username:a.username,name:a.name,role:a.r
 function currentAccount(t){const session=sessions.get(t);if(!session||session.expires<Date.now()){sessions.delete(t);return null;}const account=db.accounts.find(a=>a.id===session.accountId&&a.active);if(!account)sessions.delete(t);return account||null;}
 function revokeSessions(accountId,except){for(const [k,session] of sessions)if(session.accountId===accountId&&k!==except)sessions.delete(k);}
 const TEAM_CALENDAR='team';
-function scheduleData(source){const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[]}=source;return {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions};}
-function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
+function scheduleData(source){const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[],smartRestGroups=[]}=source;return {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions,smartRestGroups};}
+function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(work.smartRestGroups.some(g=>g.personIds.includes(personId)))return '仍有不可同时轮休规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
 function validPersonFields(p){return p&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.trim().length<=30&&typeof p.department==='string'&&p.department.trim().length<=30;}
 function scopeFor(account,calendarId=TEAM_CALENDAR){
   if(calendarId===TEAM_CALENDAR)return {id:TEAM_CALENDAR,name:'团队共享日历',kind:'team',canEdit:account.role==='admin',data:scheduleData(db)};
@@ -63,9 +64,9 @@ function scopeFor(account,calendarId=TEAM_CALENDAR){
 function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(members?{members}:{})};}
 function availableCalendars(account){return [calendarInfo(scopeFor(account)),...db.calendars.map(c=>scopeFor(account,c.id)).filter(Boolean).map(calendarInfo)];}
 function validCalendarMembers(members,ownerId){return Array.isArray(members)&&new Set(members.map(m=>m?.accountId)).size===members.length&&members.every(m=>m&&m.accountId!==ownerId&&['view','edit'].includes(m.role)&&db.accounts.some(a=>a.id===m.accountId&&a.active));}
-function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,...meta}])=>[month,meta]))};return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:accountInfo(account),...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
+function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,...meta}])=>[month,meta]))};return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:accountInfo(account),...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
 function saveScope(scope,work){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};save(next);db=next;}
-function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[]};}
+function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[],smartRestGroups:[]};}
 function snapshot(entry,work){const person=work.people.find(p=>p.id===entry.personId),shift=work.shifts.find(s=>s.id===entry.shiftId);return {id:entry.id,date:entry.date,personId:entry.personId,personName:person?.name||'未知人员',shiftId:entry.shiftId,shiftName:shift?.name||'未知班次',start:shift?.start||'',end:shift?.end||'',note:entry.note||''};}
 function interval(entry,work){const shift=work.shifts.find(s=>s.id===entry.shiftId);if(!shift?.start||!shift.end)return null;const start=Date.parse(entry.date+'T'+shift.start+':00Z'),end=Date.parse(entry.date+'T'+shift.end+':00Z');return [start,end<=start?end+86400000:end];}
 function conflicts(entry,others,work){return others.some(e=>{if(e.personId!==entry.personId||e.id===entry.id)return false;if(e.date===entry.date)return true;const a=interval(entry,work),b=interval(e,work);return a&&b&&a[0]<b[1]&&b[0]<a[1];});}
@@ -155,6 +156,14 @@ const server=http.createServer(async(req,res)=>{
       const fresh=[...new Set(names)].filter(name=>!work.people.some(p=>p.name===name));
       if(!fresh.length)return json(res,400,{error:'没有可添加的新姓名（同名人员请单独添加）'});
       work.people.push(...fresh.map(name=>({id:id(),name,department})));
+    }else if(p==='/api/smart/rest-groups'){
+      if(b.action==='delete'){if(!work.smartRestGroups.some(g=>g.id===b.id))return json(res,404,{error:'不可同时轮休规则不存在'});work.smartRestGroups=work.smartRestGroups.filter(g=>g.id!==b.id);}
+      else if(b.action==='save'){
+        if(!Array.isArray(b.personIds)||b.personIds.length<2||b.personIds.length>20||new Set(b.personIds).size!==b.personIds.length||b.personIds.some(id=>!work.people.some(p=>p.id===id)||(work.smartRoster.length&&!work.smartRoster.includes(id))))return json(res,400,{error:'请至少选择两名不同的有效轮休人员'});
+        if(b.id&&!work.smartRestGroups.some(g=>g.id===b.id))return json(res,404,{error:'不可同时轮休规则不存在'});if(!b.id&&work.smartRestGroups.length>=100)return json(res,400,{error:'最多保存100条不可同时轮休规则'});
+        const personIds=b.personIds.slice().sort();if(work.smartRestGroups.some(g=>g.id!==b.id&&g.personIds.length===personIds.length&&personIds.every(id=>g.personIds.includes(id))))return json(res,409,{error:'已存在相同人员组合的规则'});
+        const group={id:b.id||id(),personIds,reason:clean(b.reason,200)};work.smartRestGroups=[...work.smartRestGroups.filter(g=>g.id!==group.id),group];
+      }else return json(res,400,{error:'无效的不可同时轮休规则操作'});
     }else if(p==='/api/smart/exclusions'){
       if(b.action==='delete'){if(!work.smartExclusions.some(r=>r.id===b.id))return json(res,404,{error:'排除规则不存在'});work.smartExclusions=work.smartExclusions.filter(r=>r.id!==b.id);}
       else if(b.action==='save'){
@@ -172,7 +181,7 @@ const server=http.createServer(async(req,res)=>{
       if(plan.existingCount&&b.replace!==true)return json(res,409,{error:'本月已有所选人员的排班，须明确确认覆盖后才能应用'});
       const chosen=new Set(plan.roster),old=new Map(work.entries.filter(e=>chosen.has(e.personId)&&e.date.startsWith(plan.month+'-')).map(e=>[`${e.date}|${e.personId}`,e]));
       const generated=plan.entries.map(({date,personId,shiftId,note})=>{const prior=old.get(`${date}|${personId}`);return {id:prior?.shiftId===shiftId?prior.id:id(),date,personId,shiftId,note};});
-      const metadata={month:plan.month,mode:plan.mode||'rotation',roster:plan.roster,...(plan.mode==='weekend'?{weekends:plan.weekends,startAnchor:plan.startAnchor}:{whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,bridgePersonId:plan.bridgePersonId}),roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions};
+      const metadata={month:plan.month,mode:plan.mode||'rotation',roster:plan.roster,...(plan.mode==='weekend'?{weekends:plan.weekends,startAnchor:plan.startAnchor}:{whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,bridgePersonId:plan.bridgePersonId}),roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions,...(plan.mode==='weekend'?{}:{restGroups:plan.restGroups||[]})};
       const next={...work,smartRoster:plan.mode==='weekend'?work.smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
       saveScope(scope,next);return json(res,200,publicData(account,calendarId));
     }else if(p==='/api/entry'){
