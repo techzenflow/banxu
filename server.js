@@ -166,6 +166,16 @@ const server=http.createServer(async(req,res)=>{
       }else return json(res,400,{error:'无效的不可同时轮休规则操作'});
     }else if(p==='/api/smart/exclusions'){
       if(b.action==='delete'){if(!work.smartExclusions.some(r=>r.id===b.id))return json(res,404,{error:'排除规则不存在'});work.smartExclusions=work.smartExclusions.filter(r=>r.id!==b.id);}
+      else if(b.action==='batch-rest'){
+        if(typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||!Array.isArray(b.items)||!b.items.length||b.items.length>620)return json(res,400,{error:'请选择有效月份，每次可导入1至620条指定休息'});
+        const keys=new Set(),changes=[],reason=clean(b.reason,200)||'批量指定休息';
+        for(const item of b.items){if(!item||!validDate(item.date)||!item.date.startsWith(b.month+'-')||!work.people.some(p=>p.id===item.personId)||(work.smartRoster.length&&!work.smartRoster.includes(item.personId)))return json(res,400,{error:'导入名单中存在无效人员或日期'});if(item.personName!==work.people.find(p=>p.id===item.personId).name)return json(res,409,{error:'人员姓名已变化，请重新识别名单'});const key=item.personId+'|'+item.date;if(keys.has(key))return json(res,400,{error:'导入名单中存在重复人员日期'});keys.add(key);const old=work.smartExclusions.find(r=>r.personId===item.personId&&r.date===item.date),expected=item.expected||null;
+          if((old?.id||null)!==(expected?.id||null)||(old&&(!Array.isArray(expected?.roles)||['white','night','rest'].some(role=>old.roles.includes(role)!==expected.roles.includes(role))||(old.reason||'')!==(expected.reason||''))))return json(res,409,{error:'班次排除规则已变化，请关闭导入窗口重新识别'});
+          if(old?.roles.includes('rest'))return json(res,409,{error:`${work.people.find(p=>p.id===item.personId).name} ${item.date} 已有禁止休息的规则，请先处理冲突；本次未保存任何变更`});
+          if(old?.roles.includes('white')&&old.roles.includes('night'))continue;changes.push({id:old?.id||id(),date:item.date,personId:item.personId,roles:['white','night'],reason:old?.reason||reason});
+        }
+        if(changes.length){const changed=new Set(changes.map(r=>r.id));work.smartExclusions=work.smartExclusions.filter(r=>!changed.has(r.id)).concat(changes);}
+      }
       else if(b.action==='save'){
         if(!validDate(b.date)||Number(b.date.slice(0,4))<2000||Number(b.date.slice(0,4))>2099||!work.people.some(p=>p.id===b.personId)||(work.smartRoster.length&&!work.smartRoster.includes(b.personId)))return json(res,400,{error:'请选择智能排班名单中的有效人员和日期'});
         if(!Array.isArray(b.roles)||b.roles.some(r=>!['white','night','rest'].includes(r))||new Set(b.roles).size!==b.roles.length||b.roles.length<1||b.roles.length>2)return json(res,400,{error:'请至少排除一个班次，不能同时排除白班、夜班及休息'});
