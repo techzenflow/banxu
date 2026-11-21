@@ -1,4 +1,8 @@
 const {restStats}=require('./rest-patterns');
+const MAX_DAILY_REST=6;
+// During construction, profiles may temporarily overfill a day. Penalize
+// this heavily and repair globally before returning a valid schedule.
+const overflowCost=n=>10000*Math.max(0,n-MAX_DAILY_REST)**2;
 
 // Fixed monthly 22-day attendance templates. R=rest, W=attend (shift chosen
 // later). Every template has 20 rows, exactly 22 W per row, rest blocks >=2,
@@ -51,6 +55,7 @@ function buildAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new Map(),e
 // Daily white staffing may vary more; fixed 22 attendance and contiguous
 // rest are still checked, and the night solver separately checks capacity.
 const flexibleCache=new Map();
+const eligibleProfileCache=new WeakMap();
 function flexibleProfiles(days){if(flexibleCache.has(days))return flexibleCache.get(days);const result=[],restDays=days-22;
   function compose(remaining,blocks){if(remaining===0){gaps(blocks,0,22,[]);return;}for(let n=2;n<=Math.min(4,remaining);n++)compose(remaining-n,[...blocks,n]);}
   function gaps(blocks,index,remaining,parts){if(index===blocks.length+1){if(remaining!==0)return;let d=0,mask=0;for(let j=0;j<blocks.length;j++){d+=parts[j];for(let k=0;k<blocks[j];k++)mask|=1<<d++;}const rest=Array.from({length:days},(_,i)=>!!(mask&(1<<i))),quality=restStats(rest);result.push({index:result.length,mask,rest,firstRest:rest.indexOf(true),lastRest:rest.lastIndexOf(true),firstLength:rest[0]?blocks[0]:0,...quality});return;}const min=index===0||index===blocks.length?0:1;for(let n=min;n<=remaining;n++)gaps(blocks,index+1,remaining-n,[...parts,n]);}
@@ -58,27 +63,62 @@ function flexibleProfiles(days){if(flexibleCache.has(days))return flexibleCache.
 // In single-rest mode there are millions of possible combinations. A small
 // per-person dynamic program selects an exact quota of rest dates without
 // enumerating every binary schedule.
-function bestSingleProfile(days,id,{first,priorWork,adjacent={priorWork,priorRest:0,nextWork:0,nextRest:0},endEligible,profileAllowed,excluded,forceRest,counts,target,old,variant,workLimit=7}){const memo=new Map(),normalWork=6;
+function bestSingleProfile(days,id,{first,priorWork,adjacent={priorWork,priorRest:0,nextWork:0,nextRest:0},endEligible,profileAllowed,excluded,forceRest,counts,target,old,variant,workLimit=7,endPenalty=()=>0}){const memo=new Map(),normalWork=6;
   function solve(d,left,run,nightContinues,mixed){if(left<0||left>d+1)return null;if(d<0)return left===0&&mixed===3?{score:0,mask:0}:null;const key=[d,left,run,+nightContinues,mixed].join(':');if(memo.has(key))return memo.get(key);let best=null;
     const mustRest=forceRest(id,d)||(d===0&&first===true);const cannotRest=excluded(id,d,'rest')||(d===0&&first===false)||(d===days-1&&endEligible&&!endEligible.has(id));
     for(const off of [false,true]){if((off&&cannotRest)||(!off&&mustRest)||(off&&counts[d]>=13))continue;let nextMixed=mixed,continues=true,nextRun=off?Math.min(0,run)-1:Math.max(0,run)+1;if(nextRun>workLimit||nextRun<-4||(d===0&&(off?-nextRun+adjacent.priorRest>4:nextRun+adjacent.priorWork>workLimit)))continue;if(!off){continues=nightContinues&&!excluded(id,d,'night');if(excluded(id,d,'white')&&!continues)continue;if(!excluded(id,d,'white'))nextMixed|=1;if(continues)nextMixed|=2;}
-      const tail=solve(d-1,left-(off?1:0),nextRun,continues,nextMixed);if(!tail)continue;const daily=counts[d]+Number(off),workCost=off?(d===days-1||run>0?10:0):4*Math.max(0,nextRun-normalWork)**2+(d===0?3*Math.max(0,nextRun+priorWork-6)**2:0),tie=variant&&off?((d+1)*(variant+13)%17)/10:0,score=tail.score+8*(daily-target[d])**2+(old.rest[d]!==off?1:0)+workCost+tie;if(!best||score<best.score)best={score,mask:tail.mask|(off?1<<d:0)};
+      const tail=solve(d-1,left-(off?1:0),nextRun,continues,nextMixed);if(!tail)continue;const daily=counts[d]+Number(off),workCost=off?(d===days-1||run>0?10:0):4*Math.max(0,nextRun-normalWork)**2+(d===0?3*Math.max(0,nextRun+priorWork-6)**2:0),tie=variant&&off?((d+1)*(variant+13)%17)/10:0,finalPenalty=off&&run>0&&d+run===days-1?endPenalty(run):0,score=tail.score+overflowCost(daily)+8*(daily-target[d])**2+(old.rest[d]!==off?1:0)+workCost+tie+finalPenalty;if(!best||score<best.score)best={score,mask:tail.mask|(off?1<<d:0)};
     }memo.set(key,best);return best;}
   const winner=solve(days-1,days-22,adjacent.nextRest?-adjacent.nextRest:adjacent.nextWork,true,0);if(!winner)return null;const rest=Array.from({length:days},(_,d)=>!!(winner.mask&(1<<d))),row=rest.map(off=>off?'R':'W').join(''),p={index:0,rest,firstRest:rest.indexOf(true),lastRest:rest.lastIndexOf(true),firstLength:rest[0]?row.match(/^R+/)[0].length:0,...restStats(rest)};return profileAllowed(id,p)?p:null;
 }
 function buildFlexibleAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new Map(),endEligible=null,profileAllowed,affected,forceRest=()=>false,excluded=()=>false,variant=0,restMode='continuous',restGroups=[],workLimit=()=>7,adjacentLimits=id=>({priorWork:priorWork(id),priorRest:0,nextWork:0,nextRest:0})}){
   const seed=firstRest||roster.slice().sort((a,b)=>((rank.get(a)||0)+variant)%20-((rank.get(b)||0)+variant)%20).slice(0,6);const base=buildAttendance(days,roster,{firstRest:seed,priorWork,rank,endEligible,variant,restMode})||buildAttendance(days,roster,{firstRest:seed,priorWork,rank,variant,restMode});if(!base)return null;affected=new Set([...affected,...roster.filter(id=>!profileAllowed(id,base.get(id))||(endEligible&&base.get(id).rest.at(-1)&&!endEligible.has(id)))]);const first=firstRest?new Set(firstRest):null,counts=Array.from({length:days},(_,d)=>roster.filter(id=>base.get(id).rest[d]).length),target=counts.map((n,d)=>Math.max(n,roster.filter(id=>forceRest(id,d)).length)),normalWork=6,all=restMode==='single'?[]:flexibleProfiles(days),difficulty=id=>Array.from({length:days},(_,d)=>(forceRest(id,d)?12:0)+(excluded(id,d,'rest')?3:0)+Number(excluded(id,d,'white'))+Number(excluded(id,d,'night'))).reduce((n,v)=>n+v,0),ids=roster.filter(id=>affected.has(id)).sort((a,b)=>difficulty(b)-difficulty(a)||(rank.get(a)??0)-(rank.get(b)??0));
   const peers=restGroupPeers(restGroups),fixed=new Set(roster.filter(id=>!affected.has(id))),order=ids.slice(variant%Math.max(1,ids.length)).concat(ids.slice(0,variant%Math.max(1,ids.length)));
-  const groupBlocked=(id,d)=>[...(peers.get(id)||[])].some(other=>fixed.has(other)&&base.get(other).rest[d]);
-  function adjust(id){const old=base.get(id);for(let d=0;d<days;d++)if(old.rest[d])counts[d]--;const allowed=(id,p)=>profileAllowed(id,p)&&!p.rest.some((off,d)=>off&&groupBlocked(id,d)),blocked=(id,d,role)=>excluded(id,d,role)||(role==='rest'&&groupBlocked(id,d));let best=restMode==='single'?bestSingleProfile(days,id,{first:first?.has(id),priorWork:priorWork(id),adjacent:adjacentLimits(id),workLimit:workLimit(id),endEligible,profileAllowed:allowed,excluded:blocked,forceRest,counts,target,old,variant}):null,bestScore=Infinity;for(const p of all){if((first&&p.rest[0]!==first.has(id))||(endEligible&&p.rest.at(-1)&&!endEligible.has(id))||!allowed(id,p))continue;const boundary=priorWork(id)+p.firstRest;let score=18*Math.max(0,p.maxWorkStreak-normalWork)**2+10*Math.max(0,p.maxRestBlock-3)**2+3*Math.max(0,boundary-6)**2;
-      for(let d=0;d<days;d++){const count=counts[d]+(p.rest[d]?1:0);if(count>13){score=Infinity;break;}score+=8*(count-target[d])**2+(p.rest[d]!==old.rest[d]?1:0);}if(variant)score+=((Math.imul(p.mask||0,variant+31)>>>0)%101)/7;if(score<bestScore){best=p;bestScore=score;}}
+  const groupBlocked=(id,d)=>[...(peers.get(id)||[])].some(other=>fixed.has(other)&&base.get(other).rest[d]),validProfiles=new Map();
+  if(!eligibleProfileCache.has(profileAllowed))eligibleProfileCache.set(profileAllowed,new Map());const eligibleForPlan=eligibleProfileCache.get(profileAllowed);
+  function eligible(id){if(!eligibleForPlan.has(id))eligibleForPlan.set(id,all.filter(p=>p.maxWorkStreak<=workLimit(id)&&profileAllowed(id,p)));return eligibleForPlan.get(id).filter(p=>(!first||p.rest[0]===first.has(id))&&(!endEligible||!p.rest.at(-1)||endEligible.has(id)));}
+  function adjust(id,allowGroupConflict=false){
+    const old=base.get(id);for(let d=0;d<days;d++)if(old.rest[d])counts[d]--;
+    const allowed=(id,p)=>profileAllowed(id,p)&&!p.rest.some((off,d)=>off&&groupBlocked(id,d)),blocked=(id,d,role)=>excluded(id,d,role)||(role==='rest'&&groupBlocked(id,d));
+    const adjacent=adjacentLimits(id),endPenalty=run=>{if(adjacent.nextWork||adjacent.nextRest)return 0;let penalty=run>=7?8:0;for(const peer of peers.get(id)||[]){if(!fixed.has(peer))continue;const other=days-1-base.get(peer).lastRest;if(run>0&&other>0&&Math.max(8-run,8-other)<3)penalty+=1200;}return penalty;};
+    let best=restMode==='single'?bestSingleProfile(days,id,{first:first?.has(id),priorWork:priorWork(id),adjacent,workLimit:workLimit(id),endEligible,profileAllowed:allowed,excluded:blocked,forceRest,counts,target,old,variant,endPenalty}):null,bestScore=Infinity;
+    if(restMode!=='single'){
+      if(!validProfiles.has(id))validProfiles.set(id,eligible(id));
+      const blockedMask=Array.from({length:days},(_,d)=>groupBlocked(id,d)?(1<<d):0).reduce((m,x)=>m|x,0),fullMask=counts.reduce((m,n,d)=>n>=13?m|(1<<d):m,0),delta=counts.map((n,d)=>overflowCost(n+1)-overflowCost(n)+8*((n+1-target[d])**2-(n-target[d])**2)+(old.rest[d]?-1:1));
+      for(const p of validProfiles.get(id)){if(p.mask&fullMask||(!allowGroupConflict&&(p.mask&blockedMask)))continue;const boundary=priorWork(id)+p.firstRest;let score=endPenalty(days-1-p.lastRest)+18*Math.max(0,p.maxWorkStreak-normalWork)**2+10*Math.max(0,p.maxRestBlock-3)**2+3*Math.max(0,boundary-6)**2;for(let mask=p.mask;mask;mask&=mask-1){const d=31-Math.clz32(mask&-mask);score+=delta[d]+(allowGroupConflict&&(blockedMask&(1<<d))?5000:0);}if(variant)score+=((Math.imul(p.mask||0,variant+31)>>>0)%101)/7;if(score<bestScore){best=p;bestScore=score;}}
+    }
     if(!best){for(let d=0;d<days;d++)if(old.rest[d])counts[d]++;return false;}base.set(id,best);for(let d=0;d<days;d++)if(best.rest[d])counts[d]++;return true;
   }
-  for(const id of order){if(!adjust(id))return null;fixed.add(id);}
+  for(const id of order){if(!adjust(id)&&(restMode==='single'||!adjust(id,true)))return null;fixed.add(id);}
   // Rebalance the unrequested rest days too, when otherwise too many people
   // would rest together on dates with a large number of required absences.
   if(counts.some((n,d)=>n>target[d]+1))for(const id of roster.filter(id=>!affected.has(id)).sort((a,b)=>(rank.get(a)??0)-(rank.get(b)??0)))if(base.get(id).rest.some((off,d)=>off&&counts[d]>target[d]))adjust(id);
-  if(restGroups.some(g=>Array.from({length:days},(_,d)=>g.personIds.filter(id=>base.get(id).rest[d]).length).some(n=>n>1)))return null;
+  // Rest quotas are fixed, so rebalance overloaded dates using otherwise
+  // movable rest blocks; every replacement preserves personal constraints.
+  // A temporary overload is never returned as a generated attendance profile.
+  const overload=()=>counts.reduce((sum,n)=>sum+Math.max(0,n-MAX_DAILY_REST),0);
+  for(let pass=0;pass<8&&overload();pass++){const start=overload(),movable=roster.filter(id=>base.get(id).rest.some((off,d)=>off&&counts[d]>MAX_DAILY_REST&&!forceRest(id,d))).sort((a,b)=>difficulty(a)-difficulty(b)||(rank.get(a)??0)-(rank.get(b)??0));if(!movable.length)break;const rotated=movable.slice((pass+variant)%movable.length).concat(movable.slice(0,(pass+variant)%movable.length));for(const id of rotated){const old=base.get(id),before=overload();if(!before)break;if(adjust(id)&&overload()>before){const newer=base.get(id);for(let d=0;d<days;d++)counts[d]+=Number(old.rest[d])-Number(newer.rest[d]);base.set(id,old);}}if(overload()===start){for(const id of roster.filter(id=>!movable.includes(id))){const old=base.get(id),before=overload();if(!before)break;if(adjust(id)&&overload()>before){const newer=base.get(id);for(let d=0;d<days;d++)counts[d]+=Number(old.rest[d])-Number(newer.rest[d]);base.set(id,old);}}}}
+  // In a 31-day month nearly every rest slot is occupied. A single-person
+  // greedy adjustment can get stuck even though swapping several people in
+  // sequence would fit. Explore those sequences through bounded, seeded
+  // search. Each candidate still satisfies its own mandatory rules.
+  const groupOverload=()=>restGroups.some(g=>Array.from({length:days},(_,d)=>g.personIds.filter(id=>base.get(id).rest[d]).length).some(n=>n>1));
+  if(restMode!=='single'&&(overload()||groupOverload())){
+    for(const id of roster)if(!validProfiles.has(id))validProfiles.set(id,eligible(id));
+    if(roster.some(id=>!validProfiles.get(id).length))return null;
+    let randomState=(0x9e3779b9+Math.imul(variant+1,0x85ebca6b))>>>0;const random=()=>{randomState^=randomState<<13;randomState^=randomState>>>17;randomState^=randomState<<5;return (randomState>>>0)/4294967296;},pick=a=>a[Math.floor(random()*a.length)],pop=n=>{let c=0;for(;n;n&=n-1)c++;return c;},maskOf=p=>p.mask??restMask(p),dayPenalty=n=>Math.max(0,n-MAX_DAILY_REST)**2;
+    const peerMasks=id=>[...(peers.get(id)||[])].map(other=>maskOf(base.get(other))),groupCost=(mask,others)=>others.reduce((n,m)=>n+pop(mask&m),0),totalGroup=()=>roster.reduce((n,id)=>n+groupCost(maskOf(base.get(id)),peerMasks(id)),0)/2;
+    const update=(mask,step)=>{for(let m=mask;m;m&=m-1)counts[31-Math.clz32(m&-m)]+=step;};
+    let energy=counts.reduce((n,v)=>n+8*dayPenalty(v),0)+12*totalGroup();
+    for(let step=0;step<16000&&energy;step++){
+      const overheated=counts.reduce((mask,n,d)=>n>MAX_DAILY_REST?mask|(1<<d):mask,0),problematic=roster.filter(id=>(maskOf(base.get(id))&overheated)||groupCost(maskOf(base.get(id)),peerMasks(id))),id=pick(problematic.length&&random()<.8?problematic:roster),old=base.get(id),oldMask=maskOf(old),others=peerMasks(id),candidates=validProfiles.get(id);update(oldMask,-1);
+      const cost=mask=>{let n=12*groupCost(mask,others);for(let m=mask;m;m&=m-1){const d=31-Math.clz32(m&-m);n+=8*(dayPenalty(counts[d]+1)-dayPenalty(counts[d]));}return n;},oldCost=cost(oldMask);let candidate=pick(candidates),chosenCost=cost(maskOf(candidate));
+      for(let sample=0;sample<5;sample++){const p=pick(candidates),c=cost(maskOf(p));if(c<chosenCost){candidate=p;chosenCost=c;}}
+      const delta=chosenCost-oldCost,temperature=Math.max(.15,10*(1-step/16000));if(delta<=0||random()<Math.exp(-delta/temperature)){base.set(id,candidate);update(maskOf(candidate),1);energy+=delta;}else update(oldMask,1);
+    }
+  }
+  if(overload())return null;
+  if(groupOverload())return null;
   return base;
 }
 
