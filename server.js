@@ -186,7 +186,7 @@ const server=http.createServer(async(req,res)=>{
         work.smartExclusions=[...work.smartExclusions.filter(r=>r.id!==rule.id),rule];
       }else return json(res,400,{error:'无效的班次排除操作'});
     }else if(p==='/api/smart/preview'||p==='/api/smart/publish'){
-      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{mode:b.mode??'rotation',restMode:b.restMode??'single',shiftIds:b.shiftIds,startAnchor:b.startAnchor});}catch(error){return json(res,400,{error:error.message});}
+      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{mode:b.mode??'rotation',restMode:b.restMode??'single',maxWorkDays:b.maxWorkDays??'auto',shiftIds:b.shiftIds,startAnchor:b.startAnchor});}catch(error){return json(res,400,{error:error.message});}
       if(p==='/api/smart/preview')return json(res,200,plan);
       if(b.signature!==plan.signature)return json(res,409,{error:'排班或人员数据已发生变化，请重新生成预览后确认'});
       if(plan.existingCount&&b.replace!==true)return json(res,409,{error:'本月已有所选人员的排班，须明确确认覆盖后才能应用'});
