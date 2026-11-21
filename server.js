@@ -185,15 +185,18 @@ const server=http.createServer(async(req,res)=>{
         for(const item of b.items){if(!item||typeof item.id!=='string'||ids.has(item.id)||!Array.isArray(item.roles))return json(res,400,{error:'批量删除规则格式无效或重复'});ids.add(item.id);const existing=byId.get(item.id);if(!existing||!existing.date.startsWith(b.month+'-')||existing.date!==item.date||existing.personId!==item.personId||(existing.reason||'')!==(item.reason||'')||existing.roles.length!==item.roles.length||existing.roles.some(role=>!item.roles.includes(role)))return json(res,409,{error:'选中的排除规则已变化、不存在或不属于当前月份，请刷新后重新选择；本次未删除任何规则'});}
         work.smartExclusions=work.smartExclusions.filter(r=>!ids.has(r.id));
       }
-      else if(['batch-rest','batch-assign'].includes(b.action)){
+      else if(['batch-rest','batch-assign','batch-replace'].includes(b.action)){
         if(typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||!Array.isArray(b.items)||!b.items.length||b.items.length>620)return json(res,400,{error:'请选择有效月份，每次可导入1至620条指定班次'});
-        const keys=new Set(),changes=[],reason=clean(b.reason,200),roleLabels={white:'白班',night:'夜班',rest:'休息'};
+        const replacing=b.action==='batch-replace',keys=new Set(),changes=[],reason=clean(b.reason,200),roleLabels={white:'白班',night:'夜班',rest:'休息'},peopleIds=new Set(b.items.filter(Boolean).map(i=>i.personId));
+        const sameRule=(r,s)=>!!s&&r.id===s.id&&r.personId===s.personId&&r.date===s.date&&(r.reason||'')===(s.reason||'')&&Array.isArray(s.roles)&&r.roles.length===s.roles.length&&r.roles.every(role=>s.roles.includes(role));
+        if(replacing){if(b.confirm!==true||!Array.isArray(b.expectedRules)||b.expectedRules.length>620)return json(res,400,{error:'请先预览并确认覆盖名单内人员的本月规则'});const current=work.smartExclusions.filter(r=>peopleIds.has(r.personId)&&r.date.startsWith(b.month+'-')),snapshot=new Map(b.expectedRules.filter(Boolean).map(r=>[r.id,r]));if(snapshot.size!==b.expectedRules.length||current.length!==snapshot.size||current.some(r=>!sameRule(r,snapshot.get(r.id))))return json(res,409,{error:'名单内人员的本月规则已变化，请重新识别后再覆盖；本次未保存任何变更'});}
         for(const item of b.items){if(!item||!validDate(item.date)||!item.date.startsWith(b.month+'-')||!work.people.some(p=>p.id===item.personId)||(work.smartRoster.length&&!work.smartRoster.includes(item.personId)))return json(res,400,{error:'导入名单中存在无效人员或日期'});if(item.personName!==work.people.find(p=>p.id===item.personId).name)return json(res,409,{error:'人员姓名已变化，请重新识别名单'});const key=item.personId+'|'+item.date;if(keys.has(key))return json(res,400,{error:'导入名单中存在重复人员日期'});keys.add(key);const old=work.smartExclusions.find(r=>r.personId===item.personId&&r.date===item.date),expected=item.expected||null;
           if((old?.id||null)!==(expected?.id||null)||(old&&(!Array.isArray(expected?.roles)||['white','night','rest'].some(role=>old.roles.includes(role)!==expected.roles.includes(role))||(old.reason||'')!==(expected.reason||''))))return json(res,409,{error:'班次排除规则已变化，请关闭导入窗口重新识别'});
           const role=b.action==='batch-rest'?'rest':item.role;if(!['white','night','rest'].includes(role))return json(res,400,{error:'请选择有效的指定班次：白班、夜班或休息'});const roles=['white','night','rest'].filter(r=>r!==role);
-          if(old?.roles.includes(role))return json(res,409,{error:`${work.people.find(p=>p.id===item.personId).name} ${item.date} 已有禁止${roleLabels[role]}的规则，请先处理冲突；本次未保存任何变更`});
+          if(!replacing&&old?.roles.includes(role))return json(res,409,{error:`${work.people.find(p=>p.id===item.personId).name} ${item.date} 已有禁止${roleLabels[role]}的规则，请先处理冲突；本次未保存任何变更`});
           if(old&&roles.every(r=>old.roles.includes(r)))continue;changes.push({id:old?.id||id(),date:item.date,personId:item.personId,roles,reason:old?.reason||reason||'批量指定'+roleLabels[role]});
         }
+        if(replacing)work.smartExclusions=work.smartExclusions.filter(r=>!peopleIds.has(r.personId)||!r.date.startsWith(b.month+'-')||keys.has(r.personId+'|'+r.date));
         if(changes.length){const changed=new Set(changes.map(r=>r.id));work.smartExclusions=work.smartExclusions.filter(r=>!changed.has(r.id)).concat(changes);}
       }
       else if(b.action==='save'){
