@@ -29,8 +29,8 @@ function assignNightsConstrained(roster,attendance,days,firstPreference,{rank,pr
   if(!search(0,0,0,0))return null;return {nightAt:path.map(mask=>new Set(roster.filter(id=>mask&bits.get(id))))};
 }
 
-function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='continuous',shiftIds}={}){
-  if(mode==='weekend')return buildWeekendPlan(db,month,rosterIds,{shiftIds});
+function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='continuous',shiftIds,startAnchor}={}){
+  if(mode==='weekend')return buildWeekendPlan(db,month,rosterIds,{shiftIds,startAnchor});
   if(mode!=='rotation')fail('请选择有效智能排班模式');
   if(!['continuous','single'].includes(restMode))fail('请选择有效的轮休模式');
   if(typeof month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||Number(month.slice(0,4))<2000||Number(month.slice(0,4))>2099)fail('请选择有效排班月份（2000–2099）');
