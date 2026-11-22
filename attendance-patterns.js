@@ -3,6 +3,10 @@ const MAX_DAILY_REST=6;
 // During construction, profiles may temporarily overfill a day. Penalize
 // this heavily and repair globally before returning a valid schedule.
 const overflowCost=n=>10000*Math.max(0,n-MAX_DAILY_REST)**2;
+// Prefer at most four rests per ten days; five is tolerable, six or more
+// is heavily penalized. Explicit rest requests still take precedence.
+const restWindowCost=n=>12*Math.max(0,n-4)**2+250*Math.max(0,n-5)**2;
+function restConcentration(rest){let max=0,score=0,count=0;for(let d=0;d<rest.length;d++){count+=Number(rest[d]);if(d>=10)count-=Number(rest[d-10]);if(d>=9){max=Math.max(max,count);score+=restWindowCost(count);}}return {max,score};}
 
 // Fixed monthly 22-day attendance templates. R=rest, W=attend (shift chosen
 // later). Every template has 20 rows, exactly 22 W per row, rest blocks >=2,
@@ -67,7 +71,7 @@ function bestSingleProfile(days,id,{first,priorWork,adjacent={priorWork,priorRes
   function solve(d,left,run,nightContinues,mixed){if(left<0||left>d+1)return null;if(d<0)return left===0&&mixed===3?{score:0,mask:0}:null;const key=[d,left,run,+nightContinues,mixed].join(':');if(memo.has(key))return memo.get(key);let best=null;
     const mustRest=forceRest(id,d)||(d===0&&first===true);const cannotRest=excluded(id,d,'rest')||(d===0&&first===false)||(d===days-1&&endEligible&&!endEligible.has(id));
     for(const off of [false,true]){if((off&&cannotRest)||(!off&&mustRest)||(off&&counts[d]>=13))continue;let nextMixed=mixed,continues=true,nextRun=off?Math.min(0,run)-1:Math.max(0,run)+1;if(nextRun>workLimit||nextRun<-4||(d===0&&(off?-nextRun+adjacent.priorRest>4:nextRun+adjacent.priorWork>workLimit)))continue;if(!off){continues=nightContinues&&!excluded(id,d,'night');if(excluded(id,d,'white')&&!continues)continue;if(!excluded(id,d,'white'))nextMixed|=1;if(continues)nextMixed|=2;}
-      const tail=solve(d-1,left-(off?1:0),nextRun,continues,nextMixed);if(!tail)continue;const daily=counts[d]+Number(off),workCost=off?(d===days-1||run>0?10:0):4*Math.max(0,nextRun-normalWork)**2+(d===0?3*Math.max(0,nextRun+priorWork-6)**2:0),tie=variant&&off?((d+1)*(variant+13)%17)/10:0,finalPenalty=off&&run>0&&d+run===days-1?endPenalty(run):0,score=tail.score+overflowCost(daily)+8*(daily-target[d])**2+(old.rest[d]!==off?1:0)+workCost+tie+finalPenalty;if(!best||score<best.score)best={score,mask:tail.mask|(off?1<<d:0)};
+      const tail=solve(d-1,left-(off?1:0),nextRun,continues,nextMixed);if(!tail)continue;const daily=counts[d]+Number(off),workCost=off?(d===days-1||run>0?10:0):4*Math.max(0,nextRun-normalWork)**2+(d===0?3*Math.max(0,nextRun+priorWork-6)**2:0),tie=variant&&off?((d+1)*(variant+13)%17)/10:0,finalPenalty=off&&run>0&&d+run===days-1?endPenalty(run):0;let window=0;if(d>=9){for(let j=d-9;j<d;j++)window+=Number(!!(tail.mask&(1<<j)));}const score=tail.score+overflowCost(daily)+8*(daily-target[d])**2+(old.rest[d]!==off?1:0)+workCost+tie+finalPenalty+(d>=9?restWindowCost(window+Number(off)):0);if(!best||score<best.score)best={score,mask:tail.mask|(off?1<<d:0)};
     }memo.set(key,best);return best;}
   const winner=solve(days-1,days-22,adjacent.nextRest?-adjacent.nextRest:adjacent.nextWork,true,0);if(!winner)return null;const rest=Array.from({length:days},(_,d)=>!!(winner.mask&(1<<d))),row=rest.map(off=>off?'R':'W').join(''),p={index:0,rest,firstRest:rest.indexOf(true),lastRest:rest.lastIndexOf(true),firstLength:rest[0]?row.match(/^R+/)[0].length:0,...restStats(rest)};return profileAllowed(id,p)?p:null;
 }
@@ -85,7 +89,7 @@ function buildFlexibleAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new
     if(restMode!=='single'){
       if(!validProfiles.has(id))validProfiles.set(id,eligible(id));
       const blockedMask=Array.from({length:days},(_,d)=>groupBlocked(id,d)?(1<<d):0).reduce((m,x)=>m|x,0),fullMask=counts.reduce((m,n,d)=>n>=13?m|(1<<d):m,0),delta=counts.map((n,d)=>overflowCost(n+1)-overflowCost(n)+8*((n+1-target[d])**2-(n-target[d])**2)+(old.rest[d]?-1:1));
-      for(const p of validProfiles.get(id)){if(p.mask&fullMask||(!allowGroupConflict&&(p.mask&blockedMask)))continue;const boundary=priorWork(id)+p.firstRest;let score=endPenalty(days-1-p.lastRest)+18*Math.max(0,p.maxWorkStreak-normalWork)**2+10*Math.max(0,p.maxRestBlock-3)**2+3*Math.max(0,boundary-6)**2;for(let mask=p.mask;mask;mask&=mask-1){const d=31-Math.clz32(mask&-mask);score+=delta[d]+(allowGroupConflict&&(blockedMask&(1<<d))?5000:0);}if(variant)score+=((Math.imul(p.mask||0,variant+31)>>>0)%101)/7;if(score<bestScore){best=p;bestScore=score;}}
+      for(const p of validProfiles.get(id)){if(p.mask&fullMask||(!allowGroupConflict&&(p.mask&blockedMask)))continue;const boundary=priorWork(id)+p.firstRest;let score=restConcentration(p.rest).score+endPenalty(days-1-p.lastRest)+18*Math.max(0,p.maxWorkStreak-normalWork)**2+10*Math.max(0,p.maxRestBlock-3)**2+3*Math.max(0,boundary-6)**2;for(let mask=p.mask;mask;mask&=mask-1){const d=31-Math.clz32(mask&-mask);score+=delta[d]+(allowGroupConflict&&(blockedMask&(1<<d))?5000:0);}if(variant)score+=((Math.imul(p.mask||0,variant+31)>>>0)%101)/7;if(score<bestScore){best=p;bestScore=score;}}
     }
     if(!best){for(let d=0;d<days;d++)if(old.rest[d])counts[d]++;return false;}base.set(id,best);for(let d=0;d<days;d++)if(best.rest[d])counts[d]++;return true;
   }
@@ -122,4 +126,4 @@ function buildFlexibleAttendance(days,roster,{firstRest,priorWork=()=>0,rank=new
   return base;
 }
 
-module.exports={buildAttendance,buildFlexibleAttendance,compileAttendance};
+module.exports={buildAttendance,buildFlexibleAttendance,compileAttendance,restConcentration};

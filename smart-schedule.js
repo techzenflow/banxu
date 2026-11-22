@@ -1,5 +1,5 @@
 const crypto=require('node:crypto');
-const {buildAttendance,buildFlexibleAttendance}=require('./attendance-patterns');
+const {buildAttendance,buildFlexibleAttendance,restConcentration}=require('./attendance-patterns');
 const {buildWeekendPlan}=require('./weekend-schedule');
 
 const RULES={people:20,attendance:22,night:7,minWhite:7,maxDailyRest:6};
@@ -129,9 +129,9 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
     if(!candidate)return false;
     const quality=c=>{const shifts=single||followGroups.length?measureShiftChanges(roster,profile,c,days).score:0;if(!followGroups.length)return shifts;const f=measureFollow(followGroups,profile,c,days);return f.mismatched*1000000+shifts;};
     if(followGroups.length){const followOpts={...opts,followGroups},guided=assignNightsConstrained(roster,profile,days,start.firstPreference,followOpts);candidate=improveFollow(roster,profile,candidate,days,followOpts);if(guided){const adjusted=improveFollow(roster,profile,guided,days,followOpts);if(quality(adjusted)<quality(candidate))candidate=adjusted;}}
-    const score=quality(candidate);solutions++;
+    const distribution=roster.map(id=>restConcentration(profile.get(id).rest));const score=quality(candidate)+distribution.reduce((n,q)=>n+q.score*100,0);solutions++;
     if(score<bestScore){bestScore=score;attendance=profile;allocation=candidate;}
-    return (!single&&!followGroups.length)||solutions>=5;
+    return (!single&&!followGroups.length&&distribution.every(q=>q.max<=5))||solutions>=5;
   }
   // With rest-group constraints, flexible profiles are much cheaper than
   // exhaustively permuting the rigid template across many start combinations.
@@ -148,6 +148,7 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   for(const st of stats.values()){const profile=attendance.get(st.personId),quality=streakQuality(st.personId,profile);if(quality.maxWork>workLimit(st.personId)||quality.maxRest>4||st.attendance!==22||st.rest!==restDays||(restMode==='continuous'&&profile.singleRestDays)||!st.white||!st.night)fail('内部校验失败：个人出勤天数、白夜班混排或轮休异常');Object.assign(st,{group:'mixed',shiftChanges:shiftQuality.byPerson.get(st.personId).changes,restBlocks:profile.restBlocks,singleRestDays:profile.singleRestDays,minRestBlock:profile.minRestBlock,maxRestBlock:profile.maxRestBlock,maxWorkStreak:profile.maxWorkStreak,workLimit:workLimit(st.personId),boundaryWorkStreak:quality.maxWork,boundaryRestStreak:quality.maxRest});}
   const statsList=[...stats.values()],range=(field,list)=>({min:Math.min(...list.map(r=>r[field])),max:Math.max(...list.map(r=>r[field]))}),whiteRange=range('white',daily),restRange=range('rest',daily),summary={days,attendance:22,totalAttendance:440,restDays,totalRest:20*restDays,minRest:restDays,maxRest:restDays,night:7,requiredMinWhite:RULES.minWhite,maxAllowedDailyRest:RULES.maxDailyRest,minWhite:whiteRange.min,maxWhite:whiteRange.max,minDailyRest:restRange.min,maxDailyRest:restRange.max,singleRestDays:0,minRestBlock:Math.min(...statsList.map(s=>s.minRestBlock)),maxRestBlock:Math.max(...statsList.map(s=>s.maxRestBlock)),maxWorkStreak:Math.max(...statsList.map(s=>s.maxWorkStreak)),maxBoundaryWorkStreak:Math.max(...statsList.map(s=>s.boundaryWorkStreak)),maxBoundaryRestStreak:Math.max(...statsList.map(s=>s.boundaryRestStreak))};
   summary.restMode=restMode;summary.singleRestDays=statsList.reduce((n,s)=>n+s.singleRestDays,0);summary.shiftChanges=shiftQuality.total;summary.maxPersonShiftChanges=shiftQuality.max;summary.maxWorkDays=maxWorkDays;summary.relaxedWorkCount=statsList.filter(s=>s.workLimit>7).length;summary.maxAllowedWorkDays=Math.max(...statsList.map(s=>s.workLimit));
+  const concentrated=roster.map(id=>({id,...restConcentration(attendance.get(id).rest)}));summary.maxRestIn10Days=Math.max(...concentrated.map(q=>q.max));if(summary.maxRestIn10Days>5)warnings.push(`以下人员存在10天内休息超过5天的情况：${concentrated.filter(q=>q.max>5).map(q=>`${peopleById.get(q.id).name}（最多${q.max}天）`).join('、')}。请检查指定休息及其他排班限制。`);
 
   if(exclusions.length&&(summary.maxRestBlock>3||summary.minDailyRest<4))warnings.push('为满足指定班次排除，部分日期的白班／休息人数或连续休息长度已灵活调整；22天出勤和每日7名夜班及白班至少7人仍严格满足。');
   const handover=priorNightIds.size?{restIds:[...priorNightIds].filter(id=>attendance.get(id).rest[0]),nightIds:[...priorNightIds].filter(id=>allocation.nightAt[0].has(id))}:null;

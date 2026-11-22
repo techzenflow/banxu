@@ -1,0 +1,9 @@
+.git
+data
+migration
+node_modules
+node-compile-cache
+.env
+.env.*
+*.log
+docs

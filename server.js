@@ -4,6 +4,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {buildSmartPlan}=require('./smart-schedule');
 const {HolidayStore,validYear}=require('./china-holidays');
+const deployment=require('./deployment');
+const settings=deployment.config();
+if(settings.production)process.umask(0o077);
 const root = process.env.SCHEDULE_DATA_DIR || path.join(__dirname, 'data');
 const dbPath = path.join(root, 'schedule.json');
 fs.mkdirSync(root, { recursive: true });
@@ -21,7 +24,7 @@ function initial() {
     if(d%7===0) continue;
     for(let j=0;j<2;j++) entries.push({id:id(),date,personId:people[(d+j*2)%people.length].id,shiftId:shifts[(d+j)%3].id,note:d===today.getDate()&&j===0?'交接班时核对设备与值班记录':''});
   }
-  return {account:{username:'admin',salt,password:hash(process.env.ADMIN_PASSWORD||'Admin@123',salt)},people,shifts,entries,notes:{},swaps:[]};
+  return {account:{username:'admin',salt,password:hash(deployment.initialPassword(process.env,settings.production),salt)},people,shifts,entries,notes:{},swaps:[]};
 }
 let db = fs.existsSync(dbPath)? JSON.parse(fs.readFileSync(dbPath,'utf8')):initial();
 db.swaps ??= [];
@@ -36,13 +39,19 @@ function save(value=db){const tmp=dbPath+'.tmp';fs.writeFileSync(tmp,JSON.string
 if(!Array.isArray(db.accounts)){
   const legacy=db.account;db.accounts=[{id:id(),username:legacy.username,name:'系统管理员',salt:legacy.salt,password:legacy.password,role:'admin',active:true,owner:true,createdAt:new Date().toISOString(),lastLoginAt:null}];delete db.account;save();
 }else if(!fs.existsSync(dbPath))save();
+if(settings.production&&db.accounts.some(a=>a.active&&a.role==='admin'&&passwordMatches(a,'Admin@123')))throw new Error('生产环境禁止使用默认管理员密码，请先在原环境修改密码再迁移');
 const sessions = new Map();
+const backupSettingsPath=path.join(root,'backup-settings.json');
+let automaticBackup=settings.autoBackup;
+try{if(fs.existsSync(backupSettingsPath))automaticBackup=JSON.parse(fs.readFileSync(backupSettingsPath,'utf8')).enabled===true;}catch{}
+function checkSnapshots(){if(!automaticBackup)return;try{const day=new Date().toISOString().slice(0,10);if(!deployment.listSnapshots(root).some(s=>!s.encrypted&&s.createdAt.startsWith(day)))deployment.createSnapshot(root,db);}catch{console.warn('自动备份失败');}}
 const attempts = new Map();
+setInterval(()=>{const now=Date.now();for(const [key,a] of attempts)if(now-a.time>600000)attempts.delete(key);for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);},60000).unref();
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const colors = ['blue','green','purple','orange','gray'];
 const clean=(s,n=100)=>typeof s==='string'?s.trim().slice(0,n):'';
 function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(value));}
-function read(req){return new Promise((resolve,reject)=>{let body='';req.on('data',x=>{body+=x;if(body.length>2e6){reject(new Error('数据过大'));req.destroy();}});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
+function read(req,limit=2e6){return new Promise((resolve,reject)=>{let body='';req.on('data',x=>{body+=x;if(body.length>limit){reject(new Error('数据过大'));req.destroy();}});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
 function token(req){return /(?:^|;\s*)sid=([a-f0-9]+)/.exec(req.headers.cookie||'')?.[1];}
 const usernameKey=s=>typeof s==='string'?s.trim().toLowerCase():'';
 const validPassword=p=>typeof p==='string'&&p.length>=8&&p.length<=200;
@@ -74,17 +83,45 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname;
+  let auditAccount=null;
+  if(settings.audit&&p.startsWith('/api/')&&req.method!=='GET')res.once('finish',()=>console.log(JSON.stringify({event:'api',at:new Date().toISOString(),route:p,method:req.method,status:res.statusCode,accountId:auditAccount})));
   try{
+    if(p==='/healthz'&&req.method==='GET')return json(res,200,{ok:true});
     if(!p.startsWith('/api/')){const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};const file=files[p];if(!file){res.writeHead(404);return res.end('Not found');}res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'public',file)));}
     if(req.method!=='GET'&&req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`&&req.headers.origin!==`https://${req.headers.host}`)return json(res,403,{error:'请求来源不受信任'});
     if(p==='/api/login'&&req.method==='POST'){
-      const b=await read(req), ip=req.socket.remoteAddress, a=attempts.get(ip)||{count:0,time:Date.now()};if(Date.now()-a.time>600000){a.count=0;a.time=Date.now();}if(a.count>=10)return json(res,429,{error:'尝试次数过多，请十分钟后再试'});
+      const b=await read(req), ip=deployment.clientAddress(req,settings), a=attempts.get(ip)||{count:0,time:Date.now()};if(Date.now()-a.time>600000){a.count=0;a.time=Date.now();}if(a.count>=10)return json(res,429,{error:'尝试次数过多，请十分钟后再试'});
       const account=db.accounts.find(u=>usernameKey(u.username)===usernameKey(b.username));
       if(!account||!account.active||!passwordMatches(account,b.password)){a.count++;attempts.set(ip,a);return json(res,401,{error:'账号或密码错误，或账号已停用'});}
-      attempts.delete(ip);account.lastLoginAt=new Date().toISOString();save();const t=crypto.randomBytes(32).toString('hex');sessions.set(t,{accountId:account.id,expires:Date.now()+86400000});return json(res,200,publicData(account),{'Set-Cookie':`sid=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400`});
+      attempts.delete(ip);auditAccount=account.id;account.lastLoginAt=new Date().toISOString();save();const t=crypto.randomBytes(32).toString('hex');sessions.set(t,{accountId:account.id,expires:Date.now()+86400000});return json(res,200,publicData(account),{'Set-Cookie':deployment.cookie(settings,t,86400)});
     }
-    const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
-    if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});}
+    const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});auditAccount=account.id;
+    if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});}
+    if(p.startsWith('/api/backups')){
+      if(account.role!=='admin'||!account.owner)return json(res,403,{error:'仅系统所有者可管理完整系统备份'});
+      if(p==='/api/backups'&&req.method==='GET')return json(res,200,{automatic:automaticBackup,files:deployment.listSnapshots(root)});
+      if(p==='/api/backups/download'&&req.method==='GET'){
+        const name=url.searchParams.get('name'),file=deployment.snapshotPath(root,name);if(!fs.existsSync(file))return json(res,404,{error:'备份不存在'});
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':`attachment; filename="${name}"`});return res.end(fs.readFileSync(file));
+      }
+      if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+      const b=await read(req,32e6);account=currentAccount(t);if(!account?.owner||account.role!=='admin')return json(res,403,{error:'权限不足'});
+      if(p==='/api/backups/create'){const name=deployment.createSnapshot(root,db,b.password??'');return json(res,200,{name});}
+      if(p==='/api/backups/settings'){
+        if(typeof b.enabled!=='boolean')return json(res,400,{error:'无效设置'});
+        fs.writeFileSync(backupSettingsPath,JSON.stringify({enabled:b.enabled}),{mode:0o600});automaticBackup=b.enabled;checkSnapshots();return json(res,200,{ok:true});
+      }
+      if(p==='/api/backups/restore'){
+        if(b.confirm!==true||!passwordMatches(account,b.currentPassword))return json(res,400,{error:'请确认恢复并输入当前登录密码'});
+        try{
+          const file=b.name?JSON.parse(fs.readFileSync(deployment.snapshotPath(root,b.name),'utf8')):b.file;
+          const next=deployment.validateRestore(deployment.decodeBackup(file,b.password??''));
+          if(settings.production&&next.accounts.some(a=>a.active&&a.role==='admin'&&passwordMatches(a,'Admin@123')))throw new Error('生产模式不允许默认管理员密码');
+          deployment.createSnapshot(root,db,b.password||b.currentPassword);save(next);db=next;sessions.clear();return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});
+        }catch(error){return json(res,400,{error:error.message});}
+      }
+      return json(res,404,{error:'未找到备份接口'});
+    }
     const calendarId=req.headers['x-calendar-id']||TEAM_CALENDAR;let scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
     if(p==='/api/data'&&req.method==='GET')return json(res,200,publicData(account,calendarId));
     if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
@@ -163,7 +200,7 @@ const server=http.createServer(async(req,res)=>{
         const valid=id=>work.people.some(p=>p.id===id)&&(!work.smartRoster.length||work.smartRoster.includes(id));
         if(!valid(b.leaderId)||!Array.isArray(b.followerIds)||!b.followerIds.length||b.followerIds.length>19||new Set(b.followerIds).size!==b.followerIds.length||b.followerIds.some(id=>id===b.leaderId||!valid(id)))return json(res,400,{error:'请选择有效组长及至少一名不同的跟班人员'});
         if(b.id&&!rules.some(g=>g.id===b.id))return json(res,404,{error:'跟班规则不存在'});
-        const others=rules.filter(g=>g.id!==b.id);if(others.some(g=>g.leaderId===b.leaderId))return json(res,409,{error:'该组长已有规则，请编辑原规则'});
+        const others=rules.filter(g=>g.id!==b.id),original=rules.find(g=>g.id===b.id),originalIds=new Set(original?[original.leaderId,...original.followerIds]:[]),occupied=new Set(others.flatMap(g=>[g.leaderId,...g.followerIds]));if([b.leaderId,...b.followerIds].some(personId=>occupied.has(personId)&&!originalIds.has(personId)))return json(res,409,{error:'所选人员已加入其他跟班组，请编辑或删除原规则'});if(others.some(g=>g.leaderId===b.leaderId))return json(res,409,{error:'该组长已有规则，请编辑原规则'});
         if(others.some(g=>g.followerIds.some(id=>b.followerIds.includes(id))))return json(res,409,{error:'同一人员只能跟随一名组长'});
         const group={id:b.id||id(),leaderId:b.leaderId,followerIds:b.followerIds.slice().sort(),reason:clean(b.reason,200)},next=[...others,group],parent=new Map(next.flatMap(g=>g.followerIds.map(id=>[id,g.leaderId])));
         for(const personId of parent.keys()){const seen=new Set();let cursor=personId;while(parent.has(cursor)){if(seen.has(cursor))return json(res,409,{error:'跟班规则不能形成循环'});seen.add(cursor);cursor=parent.get(cursor);}}
@@ -280,19 +317,20 @@ const server=http.createServer(async(req,res)=>{
     saveScope(scope,work);return json(res,200,publicData(account,calendarId));
   }catch(error){console.error(error.message);if(!res.headersSent)json(res,400,{error:'操作失败，请检查输入后重试'});}
 });
-const listenPort=Number(process.env.PORT)||3000;
+const listenPort=settings.port;
 let fallbackPort=false;
 server.on('error',error=>{
-  if(!process.env.PORT&&!fallbackPort&&['EADDRINUSE','EACCES'].includes(error.code)){
+  if(!settings.production&&!process.env.PORT&&!fallbackPort&&['EADDRINUSE','EACCES'].includes(error.code)){
     fallbackPort=true;
     console.warn('3000端口不可用，尝试备用端口3001。');
-    server.listen(3001,'127.0.0.1');
+    server.listen(3001,settings.host);
   }else{console.error('排班日历启动失败：'+error.message);process.exitCode=1;}
 });
 server.once('listening',()=>{
-  const address='http://127.0.0.1:'+server.address().port;
+  const address='http://'+(settings.host.includes(':')?'['+settings.host+']':settings.host)+':'+server.address().port;
   console.log('排班日历已启动：'+address);
   if(process.argv.includes('--open')&&process.platform==='win32')require('node:child_process').execFile('rundll32.exe',['url.dll,FileProtocolHandler',address],{windowsHide:true},()=>{});
   if(process.env.HOLIDAY_AUTO_SYNC!=='0'){const check=()=>holidays.syncMissingYears().catch(()=>console.warn('节假日后台同步暂不可用'));check();setInterval(check,86400000).unref();}
+  checkSnapshots();setInterval(checkSnapshots,3600000).unref();
 });
-server.listen(listenPort,'127.0.0.1');
+server.listen(listenPort,settings.host);

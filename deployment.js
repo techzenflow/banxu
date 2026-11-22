@@ -1,0 +1,93 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const crypto = require('node:crypto');
+
+function config(env = process.env) {
+  const production = env.NODE_ENV === 'production';
+  const host = env.HOST || '127.0.0.1';
+  const port = env.PORT === undefined ? 3000 : Number(env.PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT 必须为 1–65535 的整数');
+  if (!net.isIP(host)) throw new Error('HOST 必须是 IP 地址');
+  if (!production && !['127.0.0.1', '::1'].includes(host)) throw new Error('非生产环境仅允许监听回环地址');
+  return {production, host, port, secureCookie: production, trustProxy: production && env.TRUST_PROXY === '1',
+    autoBackup: production && env.AUTO_BACKUP !== '0', audit: production || env.AUDIT_LOG === '1'};
+}
+
+function initialPassword(env, production) {
+  const password = env.ADMIN_PASSWORD || (env.ADMIN_PASSWORD_FILE ? fs.readFileSync(env.ADMIN_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, '') : '');
+  if (production && (password.length < 12 || password.length > 200 || password === 'Admin@123')) throw new Error('首次生产部署必须设置至少12字符的独立管理员密码（ADMIN_PASSWORD 或 ADMIN_PASSWORD_FILE）');
+  return password || 'Admin@123';
+}
+
+function clientAddress(req, settings) {
+  const forwarded = req.headers['x-real-ip'];
+  return settings.trustProxy && typeof forwarded === 'string' && net.isIP(forwarded) ? forwarded : req.socket.remoteAddress;
+}
+
+function cookie(flags, token, age) {
+  return `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${flags.secureCookie ? '; Secure' : ''}`;
+}
+
+function backup(directory, now = new Date()) {
+  const base = path.join(directory, 'backups');
+  fs.mkdirSync(base, {recursive: true, mode: 0o700});
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const target = path.join(base, stamp);
+  fs.mkdirSync(target,{mode:0o700});
+  try {for (const name of ['schedule.json', 'holiday-cache.json']) {
+    const source = path.join(directory, name);
+    if (name === 'holiday-cache.json' && !fs.existsSync(source)) continue;
+    const content = fs.readFileSync(source);
+    const value = JSON.parse(content.toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('备份文件格式无效：' + name);
+    fs.writeFileSync(path.join(target, name), content, {flag: 'wx', mode: 0o600});
+  }
+  fs.writeFileSync(path.join(target,'.complete'),'',{flag:'wx',mode:0o600});
+  } catch(error) {
+    for(const name of ['schedule.json','holiday-cache.json','.complete']){const file=path.join(target,name);if(fs.existsSync(file))fs.unlinkSync(file);}
+    fs.rmdirSync(target);throw error;
+  }
+  return target;
+}
+
+const backupName=/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}\.json$/;
+function encodeBackup(data,password='') {
+  if(typeof password!=='string'||password.length>200)throw new Error('备份密码不能超过200字符');
+  const envelope={format:'banxu-schedule-backup',version:1,createdAt:new Date().toISOString(),encrypted:!!password};
+  if(!password)return {...envelope,data};
+  const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),key=crypto.scryptSync(password,salt,32);
+  const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
+  const content=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
+  return {...envelope,salt:salt.toString('hex'),iv:iv.toString('hex'),tag:cipher.getAuthTag().toString('hex'),content:content.toString('base64')};
+}
+function decodeBackup(file,password='') {
+  if(file?.format!=='banxu-schedule-backup'||file.version!==1||typeof file.encrypted!=='boolean')throw new Error('不支持的备份格式');
+  if(!file.encrypted)return file.data;
+  if(!password||typeof password!=='string'||password.length>200)throw new Error('请输入备份密码');
+  try{const decipher=crypto.createDecipheriv('aes-256-gcm',crypto.scryptSync(password,Buffer.from(file.salt,'hex'),32),Buffer.from(file.iv,'hex'));decipher.setAuthTag(Buffer.from(file.tag,'hex'));return JSON.parse(Buffer.concat([decipher.update(Buffer.from(file.content,'base64')),decipher.final()]).toString('utf8'));}catch{throw new Error('备份密码错误或文件已损坏');}
+}
+function validateRestore(data){
+  const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+  const str=v=>typeof v==='string'&&v.length>0;
+  const records=(v,check)=>Array.isArray(v)&&v.every(x=>object(x)&&check(x));
+  const unique=v=>new Set(v.map(x=>x.id)).size===v.length;
+  const fail=()=>{throw new Error('备份数据结构不完整或无效');};
+  function schedule(v){
+    if(!object(v)||!records(v.people,p=>str(p.id)&&str(p.name)&&typeof p.department==='string')||!records(v.shifts,s=>str(s.id)&&str(s.name)&&typeof s.start==='string'&&typeof s.end==='string')||!records(v.entries,e=>str(e.id)&&str(e.date)&&str(e.personId)&&str(e.shiftId))||!records(v.swaps,s=>str(s.id))||!Array.isArray(v.smartRoster)||!v.smartRoster.every(str)||!object(v.notes)||!object(v.smartMonths)||!Object.values(v.smartMonths).every(object)||!unique(v.people)||!unique(v.shifts)||!unique(v.entries))fail();
+    for(const k of ['smartExclusions','smartRestGroups','smartFollowGroups']){if(v[k]===undefined)v[k]=[];if(!records(v[k],r=>str(r.id)))fail();}
+    return v;
+  }
+  schedule(data);
+  if(!records(data.accounts,a=>str(a.id)&&str(a.username)&&str(a.name)&&str(a.salt)&&typeof a.password==='string'&&/^[a-f0-9]{128}$/.test(a.password)&&['admin','viewer'].includes(a.role)&&typeof a.active==='boolean')||!unique(data.accounts)||new Set(data.accounts.map(a=>a.username.trim().toLowerCase())).size!==data.accounts.length||!data.accounts.some(a=>a.active&&a.owner===true&&a.role==='admin')||!records(data.calendars,c=>str(c.id)&&str(c.name)&&(c.kind===undefined||['team','private'].includes(c.kind))&&data.accounts.some(a=>a.id===c.ownerId)&&object(c.data))||!unique(data.calendars))fail();
+  for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&!records(c.members,m=>str(m.accountId)&&['view','edit'].includes(m.role)))fail();}
+  return data;
+}
+function createSnapshot(root,data,password=''){
+  const dir=path.join(root,'snapshots');fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  const file=encodeBackup(data,password),name=file.createdAt.replace(/[:.]/g,'-')+'-'+crypto.randomBytes(4).toString('hex')+'.json';
+  fs.writeFileSync(path.join(dir,name),JSON.stringify(file),{flag:'wx',mode:0o600});return name;
+}
+function snapshotPath(root,name){if(typeof name!=='string'||!backupName.test(name))throw new Error('无效备份文件名');return path.join(root,'snapshots',name);}
+function listSnapshots(root){const dir=path.join(root,'snapshots');if(!fs.existsSync(dir))return [];return fs.readdirSync(dir).filter(n=>backupName.test(n)).sort().reverse().flatMap(name=>{try{const p=snapshotPath(root,name),file=JSON.parse(fs.readFileSync(p,'utf8'));return [{name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(p).size}];}catch{return [];}});}
+module.exports = {config, initialPassword, clientAddress, cookie, backup,encodeBackup,decodeBackup,validateRestore,createSnapshot,snapshotPath,listSnapshots};
