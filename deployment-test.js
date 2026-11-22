@@ -43,6 +43,8 @@ try {
   const schedule={people:[],shifts:[],entries:[],swaps:[],smartRoster:[],notes:{},smartMonths:{}};
   const valid={...schedule,accounts:[{id:'owner',username:'admin',name:'管理员',salt:'salt',password:'a'.repeat(128),role:'admin',active:true,owner:true}],calendars:[{id:'private',name:'个人日历',kind:'private',ownerId:'owner',data:{...schedule}}]};
   const restored=validateRestore(structuredClone(valid));
+  assert.throws(()=>validateRestore({...structuredClone(valid),smartRestGroups:[{id:'broken'}]}));
+  assert.throws(()=>validateRestore({...structuredClone(valid),entries:[{id:'bad',date:'2026-12-01',personId:'unknown',shiftId:'unknown'}]}));
   assert.deepEqual(restored.smartFollowGroups,[]);
   assert.deepEqual(restored.calendars[0].data.smartRestGroups,[]);
   assert.equal(validateRestore({...structuredClone(valid),calendars:[{...structuredClone(valid.calendars[0]),kind:undefined}]}).calendars[0].kind,'private');

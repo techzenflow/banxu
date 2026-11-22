@@ -29,6 +29,29 @@ function cookie(flags, token, age) {
   return `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${flags.secureCookie ? '; Secure' : ''}`;
 }
 
+function lockDataDirectory(directory) {
+  const lockPath=path.join(directory,'server.lock');
+  let fd;
+  try { fd=fs.openSync(lockPath,'wx',0o600); }
+  catch(error){
+    if(error.code!=='EEXIST')throw error;
+    let running;
+    try {
+      const record=JSON.parse(fs.readFileSync(lockPath,'utf8'));
+      if(Number.isSafeInteger(record.pid)&&record.pid>0){
+        process.kill(record.pid,0);
+        running=record;
+      }
+    } catch(error){if(!['ENOENT','ESRCH','EPERM','EACCES'].includes(error.code)&&!(error instanceof SyntaxError))throw error;}
+    return {running};
+  }
+  process.once('exit',()=>{
+    try { fs.closeSync(fd); fs.unlinkSync(lockPath); }
+    catch(error){ console.error('无法清理数据目录锁：'+error.message); }
+  });
+  return {markListening(host,port){fs.writeFileSync(fd,JSON.stringify({pid:process.pid,host,port}));}};
+}
+
 function backup(directory, now = new Date()) {
   const base = path.join(directory, 'backups');
   fs.mkdirSync(base, {recursive: true, mode: 0o700});
@@ -73,14 +96,33 @@ function validateRestore(data){
   const records=(v,check)=>Array.isArray(v)&&v.every(x=>object(x)&&check(x));
   const unique=v=>new Set(v.map(x=>x.id)).size===v.length;
   const fail=()=>{throw new Error('备份数据结构不完整或无效');};
+  const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+  const time=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+  const textOrMissing=v=>v===undefined||typeof v==='string';
+  const distinct=v=>new Set(v).size===v.length;
   function schedule(v){
     if(!object(v)||!records(v.people,p=>str(p.id)&&str(p.name)&&typeof p.department==='string')||!records(v.shifts,s=>str(s.id)&&str(s.name)&&typeof s.start==='string'&&typeof s.end==='string')||!records(v.entries,e=>str(e.id)&&str(e.date)&&str(e.personId)&&str(e.shiftId))||!records(v.swaps,s=>str(s.id))||!Array.isArray(v.smartRoster)||!v.smartRoster.every(str)||!object(v.notes)||!object(v.smartMonths)||!Object.values(v.smartMonths).every(object)||!unique(v.people)||!unique(v.shifts)||!unique(v.entries))fail();
-    for(const k of ['smartExclusions','smartRestGroups','smartFollowGroups']){if(v[k]===undefined)v[k]=[];if(!records(v[k],r=>str(r.id)))fail();}
+    const people=new Set(v.people.map(p=>p.id)),shifts=new Set(v.shifts.map(s=>s.id));
+    const members=(ids,min)=>Array.isArray(ids)&&ids.length>=min&&distinct(ids)&&ids.every(id=>people.has(id));
+    const validEntry=e=>date(e.date)&&people.has(e.personId)&&shifts.has(e.shiftId)&&textOrMissing(e.note);
+    if(!v.shifts.every(s=>(s.start===''&&s.end==='')||(time(s.start)&&time(s.end)&&s.start!==s.end))||!v.entries.every(validEntry)||!distinct(v.entries.map(e=>JSON.stringify([e.date,e.personId])))||!members(v.smartRoster,0)||!Object.entries(v.notes).every(([day,note])=>date(day)&&typeof note==='string'))fail();
+    for(const k of ['smartExclusions','smartRestGroups','smartFollowGroups']){if(v[k]===undefined)v[k]=[];if(!records(v[k],r=>str(r.id))||!unique(v[k]))fail();}
+    if(!v.smartExclusions.every(r=>date(r.date)&&people.has(r.personId)&&Array.isArray(r.roles)&&r.roles.length>=1&&r.roles.length<=2&&distinct(r.roles)&&r.roles.every(role=>['white','night','rest'].includes(role)))||!v.smartRestGroups.every(g=>members(g.personIds,2))||!v.smartFollowGroups.every(g=>people.has(g.leaderId)&&members(g.followerIds,1)&&!g.followerIds.includes(g.leaderId)))fail();
+    for(const [month,meta] of Object.entries(v.smartMonths)){
+      if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!members(meta.roster,1))fail();
+      if(meta.weekends!==undefined&&!records(meta.weekends,w=>date(w.saturday)&&people.has(w.personId)))fail();
+      if(meta.roleShiftIds!==undefined&&(!object(meta.roleShiftIds)||!Object.values(meta.roleShiftIds).every(str)))fail();
+    }
+    for(const swap of v.swaps){
+      // Historical snapshots can retain shifts that have since been removed.
+      for(const side of ['before','after'])if(!records(swap[side],e=>date(e.date)&&str(e.personId)&&str(e.shiftId)))fail();
+    }
     return v;
   }
   schedule(data);
   if(!records(data.accounts,a=>str(a.id)&&str(a.username)&&str(a.name)&&str(a.salt)&&typeof a.password==='string'&&/^[a-f0-9]{128}$/.test(a.password)&&['admin','viewer'].includes(a.role)&&typeof a.active==='boolean')||!unique(data.accounts)||new Set(data.accounts.map(a=>a.username.trim().toLowerCase())).size!==data.accounts.length||!data.accounts.some(a=>a.active&&a.owner===true&&a.role==='admin')||!records(data.calendars,c=>str(c.id)&&str(c.name)&&(c.kind===undefined||['team','private'].includes(c.kind))&&data.accounts.some(a=>a.id===c.ownerId)&&object(c.data))||!unique(data.calendars))fail();
-  for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&!records(c.members,m=>str(m.accountId)&&['view','edit'].includes(m.role)))fail();}
+  const accountIds=new Set(data.accounts.map(a=>a.id));
+  for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
   return data;
 }
 function createSnapshot(root,data,password=''){
@@ -90,4 +132,4 @@ function createSnapshot(root,data,password=''){
 }
 function snapshotPath(root,name){if(typeof name!=='string'||!backupName.test(name))throw new Error('无效备份文件名');return path.join(root,'snapshots',name);}
 function listSnapshots(root){const dir=path.join(root,'snapshots');if(!fs.existsSync(dir))return [];return fs.readdirSync(dir).filter(n=>backupName.test(n)).sort().reverse().flatMap(name=>{try{const p=snapshotPath(root,name),file=JSON.parse(fs.readFileSync(p,'utf8'));return [{name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(p).size}];}catch{return [];}});}
-module.exports = {config, initialPassword, clientAddress, cookie, backup,encodeBackup,decodeBackup,validateRestore,createSnapshot,snapshotPath,listSnapshots};
+module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,createSnapshot,snapshotPath,listSnapshots};

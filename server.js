@@ -10,6 +10,23 @@ if(settings.production)process.umask(0o077);
 const root = process.env.SCHEDULE_DATA_DIR || path.join(__dirname, 'data');
 const dbPath = path.join(root, 'schedule.json');
 fs.mkdirSync(root, { recursive: true });
+function openLocalBrowser(address){
+  if(process.argv.includes('--open')&&process.platform==='win32')require('node:child_process').execFile('rundll32.exe',['url.dll,FileProtocolHandler',address],{windowsHide:true},()=>{});
+}
+const directoryLock=deployment.lockDataDirectory(root);
+if(!directoryLock.markListening){
+  const {running}=directoryLock;
+  if(running&&['127.0.0.1','::1'].includes(running.host)&&Number.isInteger(running.port)&&running.port>=1&&running.port<=65535){
+    const address=`http://${running.host==='::1'?'[::1]':running.host}:${running.port}`;
+    console.log('此数据目录已有排班服务：'+address);
+    openLocalBrowser(address);
+    return;
+  }
+  console.error('数据目录已锁定。若服务已异常退出，请确认无排班服务使用此目录后再删除 server.lock。');
+  process.exitCode=1;
+  return;
+}
+for(const signal of ['SIGINT','SIGTERM',...(process.platform==='win32'?['SIGHUP']:[])])process.once(signal,()=>process.exit(0));
 const holidays=new HolidayStore(root);
 const hash = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
 const dateKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -245,7 +262,7 @@ const server=http.createServer(async(req,res)=>{
         work.smartExclusions=[...work.smartExclusions.filter(r=>r.id!==rule.id),rule];
       }else return json(res,400,{error:'无效的班次排除操作'});
     }else if(p==='/api/smart/preview'||p==='/api/smart/publish'){
-      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{mode:b.mode??'rotation',restMode:b.restMode??'single',maxWorkDays:b.maxWorkDays??'auto',shiftIds:b.shiftIds,startAnchor:b.startAnchor});}catch(error){return json(res,400,{error:error.message});}
+      let plan;try{plan=buildSmartPlan(work,b.month,b.roster,{mode:b.mode??'rotation',restMode:b.restMode??'single',maxWorkDays:b.maxWorkDays??'auto',optimization:b.optimization??'min-cross',shiftIds:b.shiftIds,startAnchor:b.startAnchor});}catch(error){return json(res,400,{error:error.message});}
       if(p==='/api/smart/preview')return json(res,200,plan);
       if(b.signature!==plan.signature)return json(res,409,{error:'排班或人员数据已发生变化，请重新生成预览后确认'});
       if(plan.existingCount&&b.replace!==true)return json(res,409,{error:'本月已有所选人员的排班，须明确确认覆盖后才能应用'});
@@ -255,14 +272,79 @@ const server=http.createServer(async(req,res)=>{
       const next={...work,smartRoster:plan.mode==='weekend'?work.smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
       saveScope(scope,next);return json(res,200,publicData(account,calendarId));
     }else if(p==='/api/entry'){
-      if(b.action==='delete'){work.entries=work.entries.filter(e=>e.id!==b.id);}
-      else {if(!validDate(b.date)||!work.people.some(x=>x.id===b.personId)||!work.shifts.some(x=>x.id===b.shiftId))return json(res,400,{error:'请选择有效日期、人员和班次'});
-        const dates=[b.date];if(b.endDate){if(!validDate(b.endDate)||b.endDate<b.date)return json(res,400,{error:'结束日期不正确'});let d=new Date(b.date+'T00:00:00Z');while(d.toISOString().slice(0,10)<b.endDate){d.setUTCDate(d.getUTCDate()+1);dates.push(d.toISOString().slice(0,10));if(dates.length>93)return json(res,400,{error:'批量排班最多93天'});}}
-        if(dates.some(date=>work.entries.some(e=>e.date===date&&e.personId===b.personId&&e.id!==b.id)))return json(res,409,{error:'该人员在所选日期已有排班，请先调整原排班'});
-        const previous=work.entries.find(e=>e.id===b.id);
-        if(b.id) work.entries=work.entries.filter(e=>e.id!==b.id);for(const date of dates){const sameSlot=previous&&dates.length===1&&previous.date===date&&previous.personId===b.personId&&previous.shiftId===b.shiftId;work.entries.push({id:sameSlot?previous.id:id(),date,personId:b.personId,shiftId:b.shiftId,note:clean(b.note,1000)});}
+      if(b.action==='delete'){
+        work.entries=work.entries.filter(e=>e.id!==b.id);
+      }else{
+        const replaceDay=b.action==='batch-update-day';
+        const batch=b.action==='batch-add'||replaceDay;
+        const people=new Map(work.people.map(person=>[person.id,person]));
+        const shifts=new Set(work.shifts.map(shift=>shift.id));
+        const assignments=batch?b.assignments:[b];
+        if(!validDate(b.date)||!Array.isArray(assignments)||(!replaceDay&&!assignments.length)||
+          assignments.length>people.size||assignments.some(item=>!item||!people.has(item.personId)||!shifts.has(item.shiftId))){
+          return json(res,400,{error:'请选择有效日期、人员和班次'});
+        }
+        if(batch&&(b.id!==undefined||new Set(assignments.map(item=>item.personId)).size!==assignments.length)){
+          return json(res,400,{error:'每人只能选择一个班次'});
+        }
+        const existing=replaceDay?work.entries.filter(entry=>entry.date===b.date):[];
+        const existingById=new Map(existing.map(entry=>[entry.id,entry]));
+        if(replaceDay){
+          if(b.endDate&&b.endDate!==b.date)return json(res,400,{error:'只能调整单日的已有排班'});
+          if(!assignments.length&&!existing.length)return json(res,400,{error:'没有需要保存的排班'});
+          if(!Array.isArray(b.expected)||b.expected.length!==existing.length||new Set(b.expected.map(item=>item?.id)).size!==existing.length||b.expected.some(item=>{
+            const entry=existingById.get(item?.id);
+            return !entry||entry.personId!==item.personId||entry.shiftId!==item.shiftId;
+          }))return json(res,409,{error:'当天排班已变化，请刷新后再调整'});
+        }
+        const dates=[b.date];
+        if(b.endDate){
+          if(!validDate(b.endDate)||b.endDate<b.date)return json(res,400,{error:'结束日期不正确'});
+          const day=new Date(b.date+'T00:00:00Z');
+          while(dates.at(-1)<b.endDate){
+            day.setUTCDate(day.getUTCDate()+1);
+            dates.push(day.toISOString().slice(0,10));
+            if(dates.length>93)return json(res,400,{error:'批量排班最多93天'});
+          }
+        }
+        const previous=batch?null:work.entries.find(entry=>entry.id===b.id);
+        const existingByPerson=new Map(existing.map(entry=>[entry.personId,entry]));
+        const nextByPerson=new Map(assignments.map(item=>[item.personId,item.shiftId]));
+        const retained=replaceDay?work.entries.filter(entry=>entry.date!==b.date||nextByPerson.get(entry.personId)===entry.shiftId):
+          previous?work.entries.filter(entry=>entry.id!==previous.id):work.entries;
+        const changes=replaceDay?assignments.filter(item=>existingByPerson.get(item.personId)?.shiftId!==item.shiftId):assignments;
+        const byPerson=new Map(changes.map(item=>[item.personId,[]]));
+        for(const entry of retained)byPerson.get(entry.personId)?.push(entry);
+        const added=[];
+        for(const {personId,shiftId} of changes)for(const date of dates){
+          const peers=byPerson.get(personId),label=`${date} · ${people.get(personId).name}`;
+          if(peers.some(entry=>entry.date===date))return json(res,409,{error:`${label} 已有排班，本次未保存`});
+          const sameSlot=dates.length===1&&previous?.date===date&&previous.personId===personId&&previous.shiftId===shiftId;
+          const entry={id:sameSlot?previous.id:id(),date,personId,shiftId,note:clean(b.note,1000)||existingByPerson.get(personId)?.note||''};
+          if(!sameSlot&&conflicts(entry,peers,work))return json(res,409,{error:`${label} 与已有排班时间重叠（含跨夜班次），本次未保存`});
+          peers.push(entry);
+          added.push(entry);
+        }
+        work.entries=[...retained,...added];
       }
     }else if(p==='/api/swap'){
+      if(b.action==='update-reason'){
+        const reason=clean(b.reason,1000);
+        if(!reason)return json(res,400,{error:'请填写换班备注'});
+        const record=work.swaps.find(item=>item.id===b.id);
+        if(!record)return json(res,404,{error:'当前日历中没有这条换班记录'});
+        if(b.expectedReason!==(record.reason||''))return json(res,409,{error:'换班备注已被修改，请刷新后重试'});
+        record.reason=reason;
+        saveScope(scope,work);
+        return json(res,200,publicData(account,calendarId));
+      }
+      if(b.action==='delete'){
+        if(typeof b.id!=='string'||!b.id)return json(res,400,{error:'请选择要删除的换班记录'});
+        if(!work.swaps.some(record=>record.id===b.id))return json(res,404,{error:'当前日历中没有这条换班记录'});
+        work.swaps=work.swaps.filter(record=>record.id!==b.id);
+        saveScope(scope,work);
+        return json(res,200,publicData(account,calendarId));
+      }
       const source=work.entries.find(e=>e.id===b.sourceId),reason=clean(b.reason,1000);
       if(!source||source.personId!==b.sourcePersonId)return json(res,409,{error:'原排班已发生变化，请刷新后重新选择'});
       if(!reason)return json(res,400,{error:'请填写换班原因'});
@@ -328,8 +410,9 @@ server.on('error',error=>{
 });
 server.once('listening',()=>{
   const address='http://'+(settings.host.includes(':')?'['+settings.host+']':settings.host)+':'+server.address().port;
+  directoryLock.markListening(settings.host,server.address().port);
   console.log('排班日历已启动：'+address);
-  if(process.argv.includes('--open')&&process.platform==='win32')require('node:child_process').execFile('rundll32.exe',['url.dll,FileProtocolHandler',address],{windowsHide:true},()=>{});
+  openLocalBrowser(address);
   if(process.env.HOLIDAY_AUTO_SYNC!=='0'){const check=()=>holidays.syncMissingYears().catch(()=>console.warn('节假日后台同步暂不可用'));check();setInterval(check,86400000).unref();}
   checkSnapshots();setInterval(checkSnapshots,3600000).unref();
 });

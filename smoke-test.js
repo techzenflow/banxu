@@ -1,9 +1,14 @@
 const assert=require('node:assert/strict');
-const {spawn}=require('node:child_process');
+const {spawn,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
-const {buildSmartPlan}=require('./smart-schedule');
+const {buildSmartPlan,countCrossShifts}=require('./smart-schedule');
+const WHITE='white', NIGHT='night', REST='rest';
+assert.deepEqual(countCrossShifts([WHITE,NIGHT,REST,NIGHT,NIGHT,REST,WHITE]),[1]);
+assert.deepEqual(countCrossShifts([WHITE,REST,NIGHT,REST,NIGHT]),[2]);
+assert.deepEqual(countCrossShifts([WHITE,WHITE,REST,NIGHT,NIGHT]),[]);
+assert.deepEqual(countCrossShifts([WHITE,WHITE],[WHITE,NIGHT,REST]),[0]);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shift-calendar-test-'));
 const port=30471;
 const child=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),SCHEDULE_DATA_DIR:dir,ADMIN_PASSWORD:'TestPassword123',HOLIDAY_AUTO_SYNC:'0'},stdio:['ignore','pipe','inherit']});
@@ -13,8 +18,44 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
   try{
     await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Server start timeout')),10000);child.stdout.once('data',()=>{clearTimeout(timer);resolve();});child.once('error',reject);child.once('exit',code=>reject(new Error('Server exited '+code)));});
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status,200);
+    const duplicate=spawnSync(process.execPath,['server.js'],{env:{...process.env,PORT:String(port+1),SCHEDULE_DATA_DIR:dir,HOLIDAY_AUTO_SYNC:'0'},encoding:'utf8',timeout:5000});
+    assert.equal(duplicate.status,0,duplicate.stderr);
+    assert.match(duplicate.stdout,new RegExp(`已有排班服务：http://127\\.0\\.0\\.1:${port}`));
     assert.equal((await request('data')).status,401);
     const login=await request('login',{username:'admin',password:'TestPassword123'});assert.equal(login.status,200);
+    const [dutyPerson,restPerson]=login.body.people;
+    const [dutyShift]=login.body.shifts;
+    const restShift=login.body.shifts.find(shift=>!shift.start&&!shift.end);
+    const manualBatch={action:'batch-add',date:'2090-06-01',endDate:'2090-06-02',assignments:[
+      {personId:dutyPerson.id,shiftId:dutyShift.id},{personId:restPerson.id,shiftId:restShift.id}
+    ]};
+    assert.equal((await request('entry',{...manualBatch,assignments:[manualBatch.assignments[0],manualBatch.assignments[0]]})).status,400);
+    const batchResult=await request('entry',manualBatch);
+    assert.equal(batchResult.status,200);
+    const batchEntries=batchResult.body.entries.filter(entry=>entry.date.startsWith('2090-06-'));
+    assert.equal(batchEntries.length,4);
+    for(const assignment of manualBatch.assignments){
+      assert.equal(batchEntries.filter(entry=>entry.personId===assignment.personId&&entry.shiftId===assignment.shiftId).length,2);
+    }
+    const beforeManualConflict=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    const overlapBatch=await request('entry',{...manualBatch,date:'2090-05-31',endDate:'2090-06-01'});
+    assert.equal(overlapBatch.status,409);
+    assert.match(overlapBatch.body.error,/2090-06-01.*已有排班/);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeManualConflict);
+    const expectedDay=batchEntries.filter(entry=>entry.date===manualBatch.date).map(({id,personId,shiftId})=>({id,personId,shiftId}));
+    const editDay={action:'batch-update-day',date:manualBatch.date,expected:expectedDay,assignments:[manualBatch.assignments[0]]};
+    const editedDay=await request('entry',editDay);
+    assert.equal(editedDay.status,200);
+    assert.deepEqual(editedDay.body.entries.filter(entry=>entry.date.startsWith('2090-06-')),
+      batchEntries.filter(entry=>entry.date!==editDay.date||entry.personId===dutyPerson.id));
+    assert.equal((await request('entry',editDay)).status,409);
+    const clearDay=await request('entry',{...editDay,expected:expectedDay.filter(entry=>entry.personId===dutyPerson.id),assignments:[]});
+    assert.equal(clearDay.status,200);
+    assert.deepEqual(clearDay.body.entries.filter(entry=>entry.date.startsWith('2090-06-')),
+      batchEntries.filter(entry=>entry.date===manualBatch.endDate));
+    for(const entry of batchEntries.filter(entry=>entry.date===manualBatch.endDate)){
+      assert.equal((await request('entry',{action:'delete',id:entry.id})).status,200);
+    }
     const plainBackup=await request('backups/create',{password:''}), encryptedBackup=await request('backups/create',{password:'BackupPassword123'});assert.equal(plainBackup.status,200);assert.equal(encryptedBackup.status,200);
     const snapshots=await request('backups');assert.equal(snapshots.status,200);assert.deepEqual(snapshots.body.files.map(f=>f.encrypted).sort(),[false,true]);
     const downloaded=await fetch(`http://127.0.0.1:${port}/api/backups/download?name=${encryptedBackup.body.name}`,{headers:{Cookie:cookie}});assert.equal(downloaded.status,200);assert.equal((await downloaded.json()).encrypted,true);
@@ -47,13 +88,53 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const exchange=await request('swap',{type:'exchange',sourceId:source.id,sourcePersonId:personId,targetId:target.id,targetPersonId:secondPerson,reason:'测试互换'});assert.equal(exchange.status,200);assert.equal(exchange.body.entries.find(e=>e.id===source.id).personId,secondPerson);assert.equal(exchange.body.entries.find(e=>e.id===target.id).personId,personId);assert.equal(exchange.body.entries.find(e=>e.id===source.id).note,'测试交接');assert.equal(exchange.body.swaps.length,1);assert.equal(exchange.body.swaps[0].before[0].personName,login.body.people[0].name);
     assert.equal((await request('swap',{type:'cover',sourceId:source.id,sourcePersonId:personId,targetPersonId:thirdPerson,reason:'过时操作'})).status,409);
     const cover=await request('swap',{type:'cover',sourceId:source.id,sourcePersonId:secondPerson,targetPersonId:thirdPerson,reason:'测试替班'});assert.equal(cover.status,200);assert.equal(cover.body.entries.find(e=>e.id===source.id).personId,thirdPerson);assert.equal(cover.body.swaps.length,2);
+    const swapRecord=cover.body.swaps.at(-1);
+    const editReason={action:'update-reason',id:swapRecord.id,expectedReason:swapRecord.reason,reason:'测试替班（补充备注）'};
+    assert.equal((await request('swap',{...editReason,reason:' '})).status,400);
+    const editedReason=await request('swap',editReason);
+    assert.equal(editedReason.status,200);
+    assert.deepEqual(editedReason.body.entries,cover.body.entries);
+    assert.deepEqual(editedReason.body.swaps.at(-1),{...swapRecord,reason:editReason.reason});
+    assert.equal((await request('swap',editReason)).status,409);
     const updateNote=await request('entry',{id:source.id,date:source.date,personId:thirdPerson,shiftId:source.shiftId,note:'更新交接备注'});assert.equal(updateNote.status,200);assert.equal(updateNote.body.entries.find(e=>e.id===source.id).note,'更新交接备注');
     const vm=require('node:vm'),elements=new Map();const context=vm.createContext({fixture:updateNote.body,document:{querySelector:s=>{if(!elements.has(s))elements.set(s,{addEventListener(){},showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){},toggle(){}},style:{}});return elements.get(s);},querySelectorAll:()=>[]},fetch:()=>new Promise(()=>{}),console});vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);const rendered=vm.runInContext(`data=fixture; const e=data.entries.find(e=>e.id===${JSON.stringify(source.id)}); selected=e.date; month=from(e.date); calendar(); const monthHTML=$('#content').innerHTML; view='week'; calendar(); showSwapDetails(e); ({chip:calendarChip(e),details:swapDetails(e),calendar:monthHTML,week:$('#content').innerHTML,dayDetails:$('#detail').innerHTML,popup:$('#swapDetailBody').innerHTML,opened:$('#swapDetailDialog').open})`,context);assert.match(rendered.chip,/swap-mark/);assert.match(rendered.chip,/data-view-swap/);assert.doesNotMatch(rendered.chip,/测试替班|更新交接备注/);assert.match(rendered.details,/共 2 次调整/);assert.match(rendered.popup,/测试互换/);assert.match(rendered.popup,/测试替班/);assert.match(rendered.popup,/2031-04-22/);assert.match(rendered.popup,/测试交接/);assert.match(rendered.popup,/更新交接备注/);assert.match(rendered.popup,/08:00–16:00/);assert.match(rendered.popup,/12:00–20:00/);assert.ok(rendered.popup.includes(login.body.people[0].name)&&rendered.popup.includes(login.body.people[1].name)&&rendered.popup.includes(login.body.people[2].name));assert.match(rendered.calendar,/swap-mark/);assert.match(rendered.week,/swap-mark/);assert.doesNotMatch(rendered.calendar,/测试替班|更新交接备注/);assert.doesNotMatch(rendered.week,/测试替班|更新交接备注/);assert.match(rendered.dayDetails,/查看换班详情/);assert.equal(rendered.opened,true);
+    context.filteredSwapPerson=personId;
+    const swapComparisonUI=vm.runInContext(`(()=>{
+      personFilter=filteredSwapPerson;
+      try{
+        calendar();
+        return {calendar:$('#content').innerHTML,detail:$('#detail').innerHTML,matrix:calendarMatrix('2031-04')};
+      }finally{personFilter='';}
+    })()`,context);
+    for(const html of Object.values(swapComparisonUI)){
+      assert.match(html,/换前<\/b> 早班/);
+      assert.match(html,/换后<\/b> 4\/22 中班/);
+    }
+    context.repeatSwapId=source.id;
+    const repeatedSwapUI=vm.runInContext(`(()=>{
+      const slot=data.entries.find(entry=>entry.id===repeatSwapId);
+      const button=$('#swapDetailAgain'),originalDialog=swapDialog;
+      let hidden,opened;
+      button.classList.toggle=(name,flag)=>{if(name==='hidden')hidden=flag;};
+      swapDialog=id=>{opened=data.entries.find(entry=>entry.id===id);};
+      try{
+        showSwapDetails(slot);
+        button.onclick();
+        return {hidden,personId:opened?.personId,id:opened?.id,detailClosed:!$('#swapDetailDialog').open};
+      }finally{swapDialog=originalDialog;}
+    })()`,context);
+    assert.equal(repeatedSwapUI.hidden,false);
+    assert.equal(repeatedSwapUI.id,source.id);
+    assert.equal(repeatedSwapUI.personId,thirdPerson);
+    assert.equal(repeatedSwapUI.detailClosed,true);
     context.batchFixture=mixedBatch.body;const batchUI=vm.runInContext(`data=batchFixture;people();const pageHTML=$('#content').innerHTML;peopleBatchDialog();const formHTML=$('#modalBody').innerHTML,initialRows=$('#batchPeopleRows').innerHTML;$('#batchAddRow').onclick();$('#batchPasteText').value='粘贴甲\\t测试组\\n粘贴乙';$('#batchPasteApply').onclick();const pastedRows=$('#batchPeopleRows').innerHTML;$('#batchDeleteAll').onchange({target:{checked:true}});const markedRows=$('#batchPeopleRows').innerHTML;$('#modal').close();({pageHTML,formHTML,initialRows,pastedRows,markedRows,summary:$('#batchSummary').textContent})`,context);assert.match(batchUI.pageHTML,/批量编辑/);assert.match(batchUI.formHTML,/批量粘贴人员/);assert.match(batchUI.initialRows,/有排班记录/);assert.match(batchUI.pastedRows,/粘贴甲/);assert.match(batchUI.pastedRows,/测试组/);assert.match(batchUI.markedRows,/待删除/);assert.match(batchUI.summary,/新增 2 · 修改 0 · 删除 2/);
     assert.equal((await request('entry',{date:'2031-04-20',personId,shiftId})).status,200);
     assert.equal((await request('swap',{type:'cover',sourceId:source.id,sourcePersonId:thirdPerson,targetPersonId:personId,reason:'测试同日冲突'})).status,409);
     const night=await request('entry',{date:'2031-04-19',personId:secondPerson,shiftId:login.body.shifts[2].id});assert.equal(night.status,200);
     const overlapShift=await request('shift',{name:'时间冲突测试',start:'07:00',end:'15:00',color:'orange'});const newShift=overlapShift.body.shifts.find(s=>s.name==='时间冲突测试');assert.ok(newShift);
+    const beforeOverlap=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    assert.equal((await request('entry',{date:'2031-04-20',endDate:'2031-04-21',personId:secondPerson,shiftId:newShift.id})).status,409);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeOverlap);
     const originalOrder=overlapShift.body.shifts.map(s=>s.id),newOrder=originalOrder.slice().reverse();assert.equal((await request('shift',{action:'reorder',ids:originalOrder.slice(1)})).status,400);assert.equal((await request('shift',{action:'reorder',ids:originalOrder.map(()=>originalOrder[0])})).status,400);const reordered=await request('shift',{action:'reorder',ids:newOrder});assert.equal(reordered.status,200);assert.deepEqual(reordered.body.shifts.map(s=>s.id),newOrder);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8')).shifts.map(s=>s.id),newOrder);const updatedShift=await request('shift',{...newShift,name:'时间冲突测试'});assert.equal(updatedShift.status,200);assert.deepEqual(updatedShift.body.shifts.map(s=>s.id),newOrder);assert.equal((await request('shift',{action:'reorder',ids:originalOrder})).status,200);
     const overlapEntry=await request('entry',{date:'2031-04-20',personId:login.body.people[3].id,shiftId:newShift.id});const overlap=overlapEntry.body.entries.find(e=>e.date==='2031-04-20'&&e.personId===login.body.people[3].id);assert.ok(overlap);
     assert.equal((await request('swap',{type:'cover',sourceId:overlap.id,sourcePersonId:overlap.personId,targetPersonId:secondPerson,reason:'测试跨夜冲突'})).status,409);
@@ -198,7 +279,18 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const boundaryMonth='2035-12',priorDate='2035-11-30',roleShifts=[{id:'w',name:'白班',start:'08:00',end:'20:00'},{id:'n',name:'夜班',start:'20:00',end:'08:00'},{id:'r',name:'休息',start:'',end:''}],boundaryRules=[...([0,7,8,9,10,11].map(i=>({id:'rest'+i,personId:chainRoster[i],date:boundaryMonth+'-01',roles:['white','night']}))),...chainRoster.filter((id,i)=>![0,7,8,9,10,11].includes(i)).map(personId=>({id:'work-'+personId,personId,date:boundaryMonth+'-01',roles:['rest']})),{id:'work-next',personId:chainRoster[0],date:boundaryMonth+'-02',roles:['rest']}],boundaryDb={...chainDb,shifts:roleShifts,entries:chainRoster.map((personId,i)=>({personId,date:priorDate,shiftId:i<7?'n':i<14?'w':'r'})),smartMonths:{},smartExclusions:boundaryRules,smartRestGroups:[]};const boundaryPlan=buildSmartPlan(boundaryDb,boundaryMonth,chainRoster);verifyChainPlan(boundaryPlan);assert.equal(boundaryPlan.daily[0].rest,6);assert.equal(boundaryPlan.handover.restIds.length,1);assert.equal(boundaryPlan.handover.nightIds.length,6);assert.notEqual(boundaryPlan.entries.find(e=>e.personId===chainRoster[0]&&e.date===boundaryMonth+'-02').role,'rest');
     const previousOnly={...boundaryDb,entries:[{personId:chainRoster[0],date:priorDate,shiftId:'n'}],smartExclusions:[{id:'forced-white',personId:chainRoster[0],date:boundaryMonth+'-01',roles:['night','rest']}]};assert.throws(()=>buildSmartPlan(previousOnly,boundaryMonth,chainRoster),/本月1号不能直接转白班/);const previousContinue={...previousOnly,smartExclusions:[{id:'forced-night',personId:chainRoster[0],date:boundaryMonth+'-01',roles:['white','rest']}]},continuePlan=buildSmartPlan(previousContinue,boundaryMonth,chainRoster);assert.equal(continuePlan.entries.find(e=>e.personId===chainRoster[0]&&e.date===boundaryMonth+'-01').role,'night');assert.equal(continuePlan.handover.nightIds.length,1);const nextOnly={...boundaryDb,entries:[{personId:chainRoster[0],date:'2036-01-01',shiftId:'w'}],smartExclusions:[{id:'forced-end-night',personId:chainRoster[0],date:boundaryMonth+'-31',roles:['white','rest']}]};assert.throws(()=>buildSmartPlan(nextOnly,boundaryMonth,chainRoster),/下月1号已有白班，本月底不能安排夜班/);const nextSafe=buildSmartPlan({...nextOnly,smartExclusions:[]},boundaryMonth,chainRoster);assert.notEqual(nextSafe.entries.find(e=>e.personId===chainRoster[0]&&e.date===boundaryMonth+'-31').role,'night');
     const followMonth='2035-12',followGroups=[{id:'a',leaderId:chainRoster[0],followerIds:chainRoster.slice(1,3)},{id:'b',leaderId:chainRoster[3],followerIds:[chainRoster[4]]}],followExclusions=[{id:'a1',personId:chainRoster[0],date:followMonth+'-15',roles:['night','rest']},{id:'b1',personId:chainRoster[1],date:followMonth+'-15',roles:['white','rest']}],followDb={...chainDb,shifts:[],entries:[],smartMonths:{},smartFollowGroups:followGroups,smartExclusions:followExclusions};
-    const softPlan=buildSmartPlan(followDb,followMonth,chainRoster);verifyChainPlan(softPlan);assert.equal(softPlan.summary.followGroupCount,2);assert.ok(softPlan.followReport.matched/softPlan.followReport.shared>=0.9);assert.deepEqual(softPlan.followReport.exceptions.find(e=>e.personId===chainRoster[1]&&e.date===followMonth+'-15'),{date:followMonth+'-15',leaderId:chainRoster[0],personId:chainRoster[1],leaderRole:'white',role:'night'});assert.ok(softPlan.entries.some(e=>e.personId===chainRoster[1]&&e.date>followMonth+'-15'&&e.role!=='rest'&&softPlan.entries.some(leader=>leader.date===e.date&&leader.personId===chainRoster[0]&&leader.role===e.role)));assert.notEqual(softPlan.signature,buildSmartPlan({...followDb,smartFollowGroups:[]},followMonth,chainRoster).signature);
+    const softPlan=buildSmartPlan(followDb,followMonth,chainRoster,{optimization:'follow'});verifyChainPlan(softPlan);assert.equal(softPlan.summary.followGroupCount,2);assert.deepEqual(softPlan.followReport.exceptions.find(e=>e.personId===chainRoster[1]&&e.date===followMonth+'-15'),{date:followMonth+'-15',leaderId:chainRoster[0],personId:chainRoster[1],leaderRole:'white',role:'night'});const ungroupedPlan=buildSmartPlan({...followDb,smartFollowGroups:[]},followMonth,chainRoster);
+    const ungroupedSlots=new Map(ungroupedPlan.entries.map(e=>[e.date+'|'+e.personId,e.role]));
+    let ungroupedShared=0,ungroupedMatched=0;
+    for(const {date} of ungroupedPlan.daily)for(const group of followGroups)for(const follower of group.followerIds){
+      const leaderRole=ungroupedSlots.get(date+'|'+group.leaderId),followerRole=ungroupedSlots.get(date+'|'+follower);
+      if(leaderRole==='rest'||followerRole==='rest')continue;
+      ungroupedShared++;
+      if(leaderRole===followerRole)ungroupedMatched++;
+    }
+    assert.ok(softPlan.stats.every(s=>s.white>=8&&s.night>=8));
+    assert.ok(softPlan.followReport.matched*ungroupedShared>ungroupedMatched*softPlan.followReport.shared);
+    assert.notEqual(softPlan.signature,ungroupedPlan.signature);
     let counts={shared:0,matched:0};for(const d of softPlan.daily){const roles=new Map(softPlan.entries.filter(e=>e.date===d.date).map(e=>[e.personId,e.role]));for(const g of followGroups)for(const id of g.followerIds)if(roles.get(g.leaderId)!=='rest'&&roles.get(id)!=='rest'){counts.shared++;counts.matched+=Number(roles.get(g.leaderId)===roles.get(id));}}assert.equal(softPlan.followReport.shared,counts.shared);assert.equal(softPlan.followReport.matched,counts.matched);assert.equal(softPlan.followReport.exceptions.length,counts.shared-counts.matched);
     const crowdedGroup=[{id:'crowded',leaderId:chainRoster[0],followerIds:chainRoster.slice(1,9)}],crowdedExclusions=chainRoster.slice(0,9).map((personId,i)=>({id:'c'+i,personId,date:followMonth+'-15',roles:i?['rest']:['white','rest']})),crowdedPlan=buildSmartPlan({...followDb,smartFollowGroups:crowdedGroup,smartExclusions:crowdedExclusions},followMonth,chainRoster);verifyChainPlan(crowdedPlan);assert.ok(crowdedPlan.followReport.exceptions.filter(e=>e.date===followMonth+'-15').length>=2);
     cookie=ownerCookie;const apiFollowMonth='2043-03',plainFollow=await request('smart/preview',{month:apiFollowMonth,roster});assert.equal(plainFollow.status,200);const savedFollow=await request('smart/follow-groups',{action:'save',leaderId:roster[0],followerIds:[roster[1],roster[2]],reason:'弹性跟班测试'});assert.equal(savedFollow.status,200);const savedFollowRule=savedFollow.body.smartFollowGroups[0];assert.deepEqual((await request('data',undefined,sharedId)).body.smartFollowGroups,[]);assert.equal((await request('smart/follow-groups',{action:'save',leaderId:roster[1],followerIds:[roster[0]]})).status,409);assert.equal((await request('smart/publish',{month:apiFollowMonth,roster,signature:plainFollow.body.signature})).status,409);
