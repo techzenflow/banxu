@@ -31,25 +31,45 @@ function cookie(flags, token, age) {
 
 function lockDataDirectory(directory) {
   const lockPath=path.join(directory,'server.lock');
+  const recoveryPath=lockPath+'.recovery';
+  function inspect(){
+    let record;
+    try{record=JSON.parse(fs.readFileSync(lockPath,'utf8'));}
+    catch(error){if(error.code==='ENOENT')return {missing:true};if(error instanceof SyntaxError||['EPERM','EACCES'].includes(error.code))return {};throw error;}
+    if(!Number.isSafeInteger(record?.pid)||record.pid<=0)return {};
+    try{process.kill(record.pid,0);return {running:record};}
+    catch(error){if(error.code==='ESRCH')return {stale:true};if(['EPERM','EACCES'].includes(error.code))return {};throw error;}
+  }
+  const acquire=()=>fs.openSync(lockPath,'wx',0o600);
   let fd;
-  try { fd=fs.openSync(lockPath,'wx',0o600); }
+  try { fd=acquire(); }
   catch(error){
     if(error.code!=='EEXIST')throw error;
-    let running;
+    const state=inspect();
+    if(!state.stale&&!state.missing)return state;
+    // Serialize stale-lock removal. Always re-read under the guard: another
+    // starter may already have replaced the original lock.
+    let recoveryFd;
+    try{recoveryFd=fs.openSync(recoveryPath,'wx',0o600);}
+    catch(error){if(error.code==='EEXIST')return inspect();throw error;}
     try {
-      const record=JSON.parse(fs.readFileSync(lockPath,'utf8'));
-      if(Number.isSafeInteger(record.pid)&&record.pid>0){
-        process.kill(record.pid,0);
-        running=record;
-      }
-    } catch(error){if(!['ENOENT','ESRCH','EPERM','EACCES'].includes(error.code)&&!(error instanceof SyntaxError))throw error;}
-    return {running};
+      const current=inspect();
+      if(current.stale)fs.unlinkSync(lockPath);
+      else if(!current.missing)return current;
+      try{fd=acquire();}catch(error){if(error.code==='EEXIST')return inspect();throw error;}
+    }finally{fs.closeSync(recoveryFd);fs.unlinkSync(recoveryPath);}
   }
   process.once('exit',()=>{
     try { fs.closeSync(fd); fs.unlinkSync(lockPath); }
     catch(error){ console.error('无法清理数据目录锁：'+error.message); }
   });
-  return {markListening(host,port){fs.writeFileSync(fd,JSON.stringify({pid:process.pid,host,port}));}};
+  function writeRecord(record){
+    const bytes=Buffer.from(JSON.stringify({pid:process.pid,...record}));
+    if(fs.writeSync(fd,bytes,0,bytes.length,0)!==bytes.length)throw new Error('无法写入完整的数据目录锁');
+    fs.ftruncateSync(fd,bytes.length);
+  }
+  writeRecord({});
+  return {markListening(host,port){writeRecord({host,port});}};
 }
 
 function backup(directory, now = new Date()) {

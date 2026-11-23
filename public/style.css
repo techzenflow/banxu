@@ -163,3 +163,6 @@
 .person-swap-comparison b{font-size:10px;color:#805419}
 #detail>.person-swap-comparisons{margin:8px 0}
 .calendar-matrix .person-swap-comparison{min-width:52px}
+
+.schedule-report details{margin:16px 0;border-top:1px solid #e2e8f0;padding-top:12px}.schedule-report summary{cursor:pointer;font-weight:600}.schedule-report details p{line-height:1.6;overflow-wrap:anywhere}.report-table-scroll{overflow-x:auto}.report-table-scroll th,.report-table-scroll td{padding:8px;white-space:nowrap}
+#modal:has(.schedule-report){width:min(960px,calc(100% - 24px));max-height:90vh}.schedule-report details{max-height:45vh;overflow:auto}.schedule-report details summary{position:sticky;top:0;background:white;padding:6px 0}

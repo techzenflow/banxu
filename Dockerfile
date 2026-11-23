@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY --chown=node:node package.json server.js deployment.js backup.js smart-schedule.js weekend-schedule.js attendance-patterns.js rest-patterns.js china-holidays.js ./
+COPY --chown=node:node package.json server.js deployment.js backup.js smart-schedule.js schedule-report.js weekend-schedule.js attendance-patterns.js rest-patterns.js china-holidays.js ./
 COPY --chown=node:node public ./public
 RUN mkdir /app/data && chown node:node /app/data
 USER node

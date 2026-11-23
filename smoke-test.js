@@ -11,6 +11,9 @@ assert.deepEqual(countCrossShifts([WHITE,WHITE,REST,NIGHT,NIGHT]),[]);
 assert.deepEqual(countCrossShifts([WHITE,WHITE],[WHITE,NIGHT,REST]),[0]);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shift-calendar-test-'));
 const port=30471;
+const oldProcess=spawnSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'});
+assert.equal(oldProcess.status,0);
+fs.writeFileSync(path.join(dir,'server.lock'),JSON.stringify({pid:Number(oldProcess.stdout),host:'127.0.0.1',port}));
 const child=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),SCHEDULE_DATA_DIR:dir,ADMIN_PASSWORD:'TestPassword123',HOLIDAY_AUTO_SYNC:'0'},stdio:['ignore','pipe','inherit']});
 let cookie='';
 async function request(route,body,calendarId='team'){const r=await fetch(`http://127.0.0.1:${port}/api/${route}`,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Connection:'close',Cookie:cookie,'X-Calendar-Id':calendarId},body:body===undefined?undefined:JSON.stringify(body)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body:await r.json()};}
@@ -18,11 +21,18 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
   try{
     await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Server start timeout')),10000);child.stdout.once('data',()=>{clearTimeout(timer);resolve();});child.once('error',reject);child.once('exit',code=>reject(new Error('Server exited '+code)));});
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status,200);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'server.lock'),'utf8')).pid,child.pid);
+    assert.equal(fs.existsSync(path.join(dir,'server.lock.recovery')),false);
     const duplicate=spawnSync(process.execPath,['server.js'],{env:{...process.env,PORT:String(port+1),SCHEDULE_DATA_DIR:dir,HOLIDAY_AUTO_SYNC:'0'},encoding:'utf8',timeout:5000});
     assert.equal(duplicate.status,0,duplicate.stderr);
     assert.match(duplicate.stdout,new RegExp(`已有排班服务：http://127\\.0\\.0\\.1:${port}`));
     assert.equal((await request('data')).status,401);
     const login=await request('login',{username:'admin',password:'TestPassword123'});assert.equal(login.status,200);
+    const reportSnapshot=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    assert.equal((await request('schedule-report',{month:'2026-12'})).status,200);
+    assert.equal((await request('schedule-report',{month:'2026-13'})).status,400);
+    assert.equal((await request('schedule-report',{month:'2026-12'},'nonexistent-calendar')).status,404);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),reportSnapshot);
     const [dutyPerson,restPerson]=login.body.people;
     const [dutyShift]=login.body.shifts;
     const restShift=login.body.shifts.find(shift=>!shift.start&&!shift.end);
@@ -214,7 +224,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal((await request('calendars',{action:'create',kind:'team',name:'无权限创建',members:[]})).status,403);
     cookie=ownerCookie;assert.equal((await request('calendars',{action:'create',kind:'team',name:'非法成员',members:[{accountId:'missing',role:'edit'}]})).status,400);const shared=await request('calendars',{action:'create',kind:'team',name:'一组团队日历',members:[{accountId:viewer.id,role:'view'}]});assert.equal(shared.status,200);const sharedId=shared.body.calendar.id;assert.equal(shared.body.calendar.canManage,true);assert.equal(shared.body.entries.length,0);
     context.sharedFixture=shared.body;const sharedUI=vm.runInContext(`data=sharedFixture;calendars();const cards=$('#content').innerHTML;teamCalendarDialog(data.calendar);({cards,dialog:$('#modalBody').innerHTML,order:moveShiftOrder(moveShiftOrder(['a','b','c','d'],'c',0),'d',0),drag:moveShiftOrder(['a','b','c'],'a',2)})`,context);assert.match(sharedUI.cards,/创建团队日历/);assert.match(sharedUI.cards,/管理共享/);assert.match(sharedUI.dialog,/仅查看/);assert.equal(JSON.stringify(sharedUI.order),'["d","c","a","b"]');assert.equal(JSON.stringify(sharedUI.drag),'["b","c","a"]');
-    cookie=viewerCookie;assert.equal((await request('data',undefined,sharedId)).body.calendar.canEdit,false);assert.equal((await request('note',{date:'2034-07-01',note:'只读'},sharedId)).status,403);assert.equal((await request('calendars',{action:'share',id:sharedId,name:'一组团队日历',members:[]},sharedId)).status,404);
+    cookie=viewerCookie;assert.equal((await request('data',undefined,sharedId)).body.calendar.canEdit,false);assert.equal((await request('schedule-report',{month:'2026-12'},sharedId)).status,403);assert.equal((await request('note',{date:'2034-07-01',note:'只读'},sharedId)).status,403);assert.equal((await request('calendars',{action:'share',id:sharedId,name:'一组团队日历',members:[]},sharedId)).status,404);
     cookie='';assert.equal((await request('login',{username:'scheduler',password:'Scheduler@123'})).status,200);assert.equal((await request('data',undefined,sharedId)).status,404);assert.ok(!(await request('data')).body.calendars.some(c=>c.id===sharedId));
     cookie=ownerCookie;assert.equal((await request('calendars',{action:'share',id:sharedId,name:'一组团队日历',members:[{accountId:viewer.id,role:'edit'}]})).status,200);cookie=viewerCookie;assert.equal((await request('data',undefined,sharedId)).body.calendar.canEdit,true);assert.equal((await request('note',{date:'2034-07-01',note:'团队独立备注'},sharedId)).status,200);assert.equal((await request('data')).body.notes['2034-07-01'],undefined);assert.equal((await request('data',undefined,personalId)).body.notes['2034-07-01'],'私有日期事项');
     cookie=ownerCookie;assert.equal((await request('calendars',{action:'share',id:sharedId,name:'一组团队日历',members:[]})).status,200);cookie=viewerCookie;assert.equal((await request('data',undefined,sharedId)).status,404);assert.ok(!(await request('data')).body.calendars.some(c=>c.id===sharedId));

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {buildSmartPlan}=require('./smart-schedule');
+const {buildScheduleReport}=require('./schedule-report');
 const {HolidayStore,validYear}=require('./china-holidays');
 const deployment=require('./deployment');
 const settings=deployment.config();
@@ -151,6 +152,9 @@ const server=http.createServer(async(req,res)=>{
       const syncResult=await holidays.syncYear(b.year);account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});if(!scopeFor(account,calendarId))return json(res,404,{error:'日历不存在或无访问权限'});return json(res,200,{...publicData(account,calendarId),syncResult});
     }
     const work=structuredClone(scope.data);
+    if(p==='/api/schedule-report'){
+      try{return json(res,200,buildScheduleReport(work,b.month));}catch(error){return json(res,400,{error:error.message});}
+    }
     if(p==='/api/password'){
       if(!passwordMatches(account,b.old))return json(res,400,{error:'原密码不正确'});
       if(!validPassword(b.password))return json(res,400,{error:'新密码需为8至200个字符'});
