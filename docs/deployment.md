@@ -8,7 +8,7 @@
 
 在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
 
-- **Variables** 中的 `DOCKERHUB_USERNAME`，填写 Docker Hub 用户名。
+- `DOCKERHUB_USERNAME` 填写 Docker Hub 用户名，可存入 **Variables** 或 **Secrets**。两处都设置时优先使用 **Variables**。
 - **Secrets** 中的 `DOCKERHUB_TOKEN`，填写有读写权限的 Docker Hub 访问令牌。令牌只存放在 GitHub Actions Secret 中。
 
 配置完成后，可在 **Actions → Build and publish Docker image → Run workflow** 中选择 `main` 发布首个镜像。缺少发布凭据时，工作流仍运行测试和构建，并在日志中提示跳过发布。

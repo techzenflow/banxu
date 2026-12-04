@@ -34,7 +34,7 @@ jobs:
       - name: Configure image publishing
         id: publish
         env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           CAN_PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
         run: |
@@ -45,7 +45,7 @@ jobs:
               image="docker.io/${DOCKERHUB_USERNAME}/banxu"
               push=true
             else
-              echo "::warning::Docker Hub publish skipped. Set the DOCKERHUB_USERNAME variable and DOCKERHUB_TOKEN secret, then run this workflow again."
+              echo "::warning::Docker Hub publish skipped. Set DOCKERHUB_USERNAME (variable or secret) and the DOCKERHUB_TOKEN secret, then run this workflow again."
             fi
           fi
           printf 'image=%s\npush=%s\n' "$image" "$push" >> "$GITHUB_OUTPUT"
@@ -73,7 +73,7 @@ jobs:
         if: steps.publish.outputs.push == 'true'
         uses: docker/login-action@v4
         with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build image
