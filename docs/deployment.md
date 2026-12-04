@@ -2,6 +2,19 @@
 
 适用于 v1.18.0 及以上。建议 Debian / Ubuntu、受维护的 Node.js LTS、HTTPS 反向代理。应用只运行一个实例，JSON 数据目录不得由多个进程同时写入。
 
+## GitHub Actions 发布镜像
+
+[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送到 `main` 时发布 `latest`，推送包含此工作流的 `vX.Y.Z` 标签时发布对应版本，两种情况都会发布 `sha-<完整提交 SHA>`。拉取请求只执行测试和构建。
+
+在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
+
+- **Variables** 中的 `DOCKERHUB_USERNAME`，填写 Docker Hub 用户名。
+- **Secrets** 中的 `DOCKERHUB_TOKEN`，填写有读写权限的 Docker Hub 访问令牌。令牌只存放在 GitHub Actions Secret 中。
+
+配置完成后，可在 **Actions → Build and publish Docker image → Run workflow** 中选择 `main` 发布首个镜像。缺少发布凭据时，工作流仍运行测试和构建，并在日志中提示跳过发布。
+
+镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
+
 ## Docker Compose（推荐）
 
 安装 Docker Engine 和 Compose 插件（[官方文档](https://docs.docker.com/engine/install/)，按服务器系统选择），上传项目目录至 `/opt/banxu`，不要把真实 `data/` 或 `.env` 提交到 Git。
