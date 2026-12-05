@@ -1,4 +1,5 @@
 data/
+/banxu_data/
 migration/
 node_modules/
 node-compile-cache/

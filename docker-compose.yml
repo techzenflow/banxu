@@ -1,0 +1,9 @@
+services:
+  banxu:
+    image: techzenflow/banxu:latest
+    container_name: banxu
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    volumes:
+      - ./banxu_data:/app/data

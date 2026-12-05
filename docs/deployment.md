@@ -4,7 +4,7 @@
 
 ## 使用已发布的 Docker 镜像
 
-正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。把 [README 的快速部署示例](../README.md#docker-快速部署)保存为 `docker-compose.yml`，在专用部署目录运行以下命令。示例使用 `latest`、映射宿主机 3000 端口，并把数据保存在 `./banxu_data`。
+正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。在专用部署目录下载 [docker-compose.yml](../docker-compose.yml)。该文件使用 `latest`、映射宿主机 3000 端口，并把数据保存在 `./banxu_data`。
 
 ```bash
 docker compose up -d --pull always
@@ -17,7 +17,7 @@ docker compose logs banxu
 
 使用上述配置且挂载的数据目录没有 `schedule.json` 时，班序会创建空排班库，并在日志中输出 `admin` 的随机初始密码。密码长 16 个字符，包含大小写字母、数字和符号。已有数据库时沿用原账号和密码。请妥善保管包含初始密码的启动日志，并在登录后修改密码。
 
-旧部署如果使用命名卷或其他挂载目录，切换到 README 示例的 `./banxu_data` 前，请按下方说明迁移原有数据。
+旧部署如果使用命名卷或其他挂载目录，切换到 `./banxu_data` 前，请按下方说明迁移原有数据。
 
 ## GitHub Actions 发布镜像
 

@@ -4,25 +4,14 @@
 
 ## Docker 快速部署
 
-正式镜像由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。在服务器部署目录中，将以下内容保存为 `docker-compose.yml`。
-
-```yaml
-services:
-  banxu:
-    image: techzenflow/banxu:latest
-    container_name: banxu
-    ports:
-      - "3000:3000"
-    restart: unless-stopped
-    volumes:
-      - ./banxu_data:/app/data
-```
-
-在同一目录启动或更新。
+正式镜像由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。在服务器的专用部署目录下载 [docker-compose.yml](docker-compose.yml) 并启动。
 
 ```bash
+curl -fLO https://raw.githubusercontent.com/techzenflow/banxu/main/docker-compose.yml &&
 docker compose up -d --pull always
 ```
+
+已有部署请沿用原 Compose 文件和数据目录，直接在原目录执行更新命令。
 
 这份配置将服务发布到宿主机的 3000 端口，数据存放在部署目录下的 `banxu_data/`。可用 `http://127.0.0.1:3000/healthz` 在服务器上检查状态。生产环境的会话 Cookie 要求远程浏览器通过 HTTPS 登录，反向代理和数据迁移步骤见[服务器部署指南](docs/deployment.md)。需要固定版本时，可从 [Docker Hub 标签](https://hub.docker.com/r/techzenflow/banxu/tags)选择版本。
 
