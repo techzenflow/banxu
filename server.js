@@ -67,7 +67,6 @@ function save(value=db){const tmp=dbPath+'.tmp';fs.writeFileSync(tmp,JSON.string
 if(!Array.isArray(db.accounts)){
   const legacy=db.account;db.accounts=[{id:id(),username:legacy.username,name:'系统管理员',salt:legacy.salt,password:legacy.password,role:'admin',active:true,owner:true,createdAt:new Date().toISOString(),lastLoginAt:null}];delete db.account;save();
 }else if(!fs.existsSync(dbPath))save();
-if(settings.production&&db.accounts.some(a=>a.active&&a.role==='admin'&&passwordMatches(a,'Admin@123')))throw new Error('生产环境禁止使用默认管理员密码，请先在原环境修改密码再迁移');
 if (generatedAdminPassword) console.log(`首次初始化成功，管理员 admin 的初始密码：${generatedAdminPassword}`);
 const sessions = new Map();
 const backupSettingsPath=path.join(root,'backup-settings.json');
@@ -145,7 +144,6 @@ const server=http.createServer(async(req,res)=>{
         try{
           const file=b.name?JSON.parse(fs.readFileSync(deployment.snapshotPath(root,b.name),'utf8')):b.file;
           const next=deployment.validateRestore(deployment.decodeBackup(file,b.password??''));
-          if(settings.production&&next.accounts.some(a=>a.active&&a.role==='admin'&&passwordMatches(a,'Admin@123')))throw new Error('生产模式不允许默认管理员密码');
           deployment.createSnapshot(root,db,b.password||b.currentPassword);save(next);db=next;sessions.clear();return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});
         }catch(error){return json(res,400,{error:error.message});}
       }
