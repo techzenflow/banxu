@@ -191,7 +191,9 @@
 
 .mobile-topbar,.mobile-nav-close,.mobile-navigation{display:none}
 .app-navigation{display:contents}
-.startup{max-width:420px;margin:15vh auto 0;padding:24px;line-height:1.6}
+.startup{max-width:420px;margin:15vh auto 0;padding:24px;line-height:1.6;visibility:hidden;animation:startup-reveal 0s 3s forwards}
+.startup.startup-failed{visibility:visible;animation:none}
+@keyframes startup-reveal{to{visibility:visible}}
 .startup h1{margin:0 0 8px}
 .startup p{margin:0 0 12px}
 .startup a{display:inline-block;color:var(--accent);padding:8px 0}

@@ -12,6 +12,8 @@ const roleName=role=>role==='admin'?'管理员':'普通用户';
 const time=s=>s.start?`${s.start}–${s.end}${s.end<s.start?'（次日）':''}`:'全天';
 const options=(items,chosen,placeholder)=>`${placeholder!==undefined?`<option value="">${placeholder}</option>`:''}${items.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?'selected':''}>${esc(x.name)}</option>`).join('')}`;
 const validMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
+const pageTitles={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份',audit:'系统设置 / 审计日志'};
+const workspaceKey='banxu:workspace';
 function monthSelectors(prefix,value,all=false){return `<div class="month-selectors"><div class="month-picker-field"><input type="month" id="${prefix}Month" aria-label="${all?'筛选':'选择'}年月" aria-haspopup="dialog" value="${esc(value)}" min="2000-01" max="2099-12" readonly ${all?'':'required'}><button type="button" class="month-picker-trigger" id="${prefix}MonthPicker" aria-label="打开年月选择窗口" title="选择年月"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 17h2M14 17h2"/></svg></button></div>${all?'<button type="button" class="secondary" id="'+prefix+'AllMonths">全部月份</button>':''}</div>`;}
 function smartMonthSelectors(){return `<div class="month-control"><button type="button" class="icon" id="smartPrevMonth" aria-label="上个月" title="上个月" ${smartMonth==='2000-01'?'disabled':''}>‹</button>${monthSelectors('smart',smartMonth)}<button type="button" class="icon" id="smartNextMonth" aria-label="下个月" title="下个月" ${smartMonth==='2099-12'?'disabled':''}>›</button></div>`;}
 function bindSmartMonthPicker(){bindMonthPicker('smart');for(const [id,offset] of [['smartPrevMonth',-1],['smartNextMonth',1]])$('#'+id).onclick=()=>{const [year,month]=smartMonth.split('-').map(Number),target=key(new Date(year,month-1+offset,1)).slice(0,7);if(!validMonth(target))return;const input=$('#smartMonth');input.value=target;input.dispatchEvent(new Event('change',{bubbles:true}));};}
@@ -28,16 +30,67 @@ $('#monthPickerToday').onclick=()=>applyMonthPicker(today.slice(0,7));
 $('#monthPickerCancel').onclick=$('#monthPickerClose').onclick=()=>$('#monthPickerDialog').close();
 $('#monthPickerDialog').onclose=()=>{monthPickerTarget=null;};
 function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p.id,i]));return stats.slice().sort((a,b)=>(order.get(a.personId)??Infinity)-(order.get(b.personId)??Infinity));}
-async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw new Error(j.error||'请求失败');}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
+async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw Object.assign(new Error(j.error||'请求失败'),{status:r.status});}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
 function showLogin(){closeMobileNavigation(false);closeSystemNavigation();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view='month';calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go('calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
-function showApp(d){let preferred='';try{preferred=localStorage.getItem('calendar:'+d.account.id)||'';}catch{}adoptCalendar(d);$('#calendarSelect').disabled=false;$('#login').hidden=true;$('#login').classList.add('hidden');$('#app').hidden=false;$('#app').classList.remove('hidden');$('#todayLabel').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});go('calendar');hideStartup();if(preferred!==activeCalendarId&&d.calendars?.some(c=>c.id===preferred))switchCalendar(preferred);}
-$('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#loginError').textContent='';try{showApp(await api('login',Object.fromEntries(new FormData(e.target))));e.target.reset();}catch(err){$('#loginError').textContent=err.message;}});
-$('#logout').onclick=async()=>{try{await api('logout',{});}finally{showLogin();}};
+function readWorkspace(){
+  try{return JSON.parse(sessionStorage.getItem(workspaceKey))||{};}catch{return {};}
+}
+function saveWorkspace(){
+  try{sessionStorage.setItem(workspaceKey,JSON.stringify({accountId:data.account.id,calendarId:activeCalendarId,page,selected,view,personFilter,shiftFilter}));}catch{}
+}
+function preferredCalendar(accountId){
+  try{return localStorage.getItem('calendar:'+accountId)||'team';}catch{return 'team';}
+}
+async function showApp(d,saved={}){
+  const sameAccount=saved.accountId===d.account.id;
+  const preferred=sameAccount?saved.calendarId:preferredCalendar(d.account.id);
+  if(preferred!==d.calendar?.id&&d.calendars?.some(c=>c.id===preferred)){
+    try{d=await api('data',undefined,preferred);}catch(error){if(error.status!==404)throw error;}
+  }
+  adoptCalendar(d);
+  if(sameAccount&&saved.calendarId===activeCalendarId){
+    const date=typeof saved.selected==='string'&&/^20\d\d-\d\d-\d\d$/.test(saved.selected)?from(saved.selected):null;
+    if(date&&Number.isFinite(date.getTime())&&key(date)===saved.selected){selected=saved.selected;month=date;}
+    if(['month','week','matrix'].includes(saved.view))view=saved.view;
+    if(data.people.some(p=>p.id===saved.personFilter))personFilter=saved.personFilter;
+    if(data.shifts.some(s=>s.id===saved.shiftFilter))shiftFilter=saved.shiftFilter;
+  }
+  const target=sameAccount&&Object.hasOwn(pageTitles,saved.page)&&!pageAccessError(saved.page)?saved.page:'calendar';
+  page='calendar';
+  $('#calendarSelect').disabled=false;
+  $('#todayLabel').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
+  go(target);
+  $('#login').hidden=true;
+  $('#login').classList.add('hidden');
+  $('#app').hidden=false;
+  $('#app').classList.remove('hidden');
+  hideStartup();
+}
+async function restoreWorkspace(){
+  const saved=readWorkspace();
+  const calendarId=typeof saved.calendarId==='string'&&(saved.calendarId==='team'||/^[0-9a-f-]{36}$/i.test(saved.calendarId))?saved.calendarId:'team';
+  try{
+    let d;
+    try{d=await api('data',undefined,calendarId);}catch(error){
+      if(error.status!==404||calendarId==='team')throw error;
+      d=await api('data',undefined,'team');
+      if(saved.accountId===d.account.id){saved.calendarId='team';saved.selected=null;saved.view=null;saved.personFilter='';saved.shiftFilter='';}
+    }
+    await showApp(d,saved);
+  }catch(error){
+    if(error.status===401)return;
+    $('#startup')?.classList.add('startup-failed');
+    const message=$('#startupMessage');
+    if(message)message.textContent='暂时无法加载班序，请重新加载。';
+  }
+}
+$('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#loginError').textContent='';try{await showApp(await api('login',Object.fromEntries(new FormData(e.target))));e.target.reset();}catch(err){$('#loginError').textContent=err.message;}});
+$('#logout').onclick=async()=>{try{await api('logout',{});}finally{try{sessionStorage.removeItem(workspaceKey);}catch{}showLogin();}};
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
 $('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
 const mobileNavToggle=$('#mobileNavToggle');
@@ -111,10 +164,15 @@ document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
   closeSystemNavigation(true);
   go(button.dataset.page);
 });
+function pageAccessError(p){
+  if(['backups','audit'].includes(p)&&!canManageBackups())return '仅系统所有者可访问';
+  if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p)))return '当前日历只有查看权限';
+  return '';
+}
 function go(p){
   const settingsPage=['backups','audit'].includes(p);
-  if(settingsPage&&!canManageBackups()){toast('仅系统所有者可访问');return;}
-  if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p))){toast('当前日历只有查看权限');return;}
+  const accessError=pageAccessError(p);
+  if(accessError){toast(accessError);return;}
   if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}
   if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}
   if(p==='backups'&&page!=='backups')backupPage=1;
@@ -127,7 +185,7 @@ function go(p){
     if(current)button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   });
-  $('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份',audit:'系统设置 / 审计日志'}[p];
+  $('#breadcrumb').textContent=pageTitles[p];
   render();
 }
 function heading(title,desc,action=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;}
@@ -269,7 +327,7 @@ function calendar(){const y=month.getFullYear(),m=month.getMonth(),prefix=key(ne
    .some(slot=>slot.personId===personFilter&&(!shiftFilter||slot.shiftId===shiftFilter))):history);
  const first=view==='week'?from(selected):new Date(y,m,1);first.setDate(first.getDate()-(first.getDay()+6)%7);const cells=view==='week'?7:Math.ceil(((new Date(y,m,1).getDay()+6)%7+count)/7)*7;
  let grid=['周一','周二','周三','周四','周五','周六','周日'].map(x=>`<div class="weekday">${x}</div>`).join('');
- let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),all=data.entries.filter(e=>e.date===k&&matches(e)).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.map(pair=>'换班：'+pair.dates.join(' 与 ')).join('；'):''}"><div class="day-top"><span class="day-number">${d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${all.length?'<span class="mobile-day-dot" aria-hidden="true"></span>':''}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
+ let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=outside?[]:data.entries.filter(e=>e.date===k&&matches(e)).sort(byShiftOrder),pairs=outside?[]:swapPairs.get(k)||[],chips=calendarDayGroups(k,all),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.map(pair=>'换班：'+pair.dates.join(' 与 ')).join('；'):''}"><div class="day-top"><span class="day-number">${d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${all.length?'<span class="mobile-day-dot" aria-hidden="true"></span>':''}<div class="calendar-day-content">${chips}${outside?'':personSwapComparison(personChanges.get(k),k)}</div></div>`;}
  $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule">检查实际排班</button>':''}<button class="secondary" id="printSchedule">打印当前视图</button><button class="secondary" id="export">导出排班</button></div>`)+`<div class="cards">${card('今日出勤',todayEntries.length,'今日工作班次','♙','blue')}${card('本月排班',monthEntries.length,'人次 / 当前月份','▦','green')}${card('团队成员',data.people.length,'已录入人员','☷','purple')}${card('本月已排天数',`${scheduledDays}/${count}`,'覆盖排班日期','◷','orange')}</div><div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}">${personFilter||shiftFilter?'筛选已启用':'筛选和视图'}</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(data.shifts,shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div><div class="legend">${data.shifts.map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
  $('#content').innerHTML=$('#content').innerHTML.replace('<span>◆ 有备注</span>','<span>◆ 有备注</span>'+holidayLegend()+'<button class="text-button holiday-link" id="holidayLink">节假日详情</button>');
  if(!data.holidayYears?.[y]?.available)$('#content').innerHTML=$('#content').innerHTML.replace('<div class="legend">',`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div><div class="legend">`);
@@ -1112,10 +1170,10 @@ function auditLogs(){
   $('#backToSettings').onclick=()=>go('settings');
   loadAuditHistory($('#auditHistory'));
 }
-function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();}
+function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}
 function showAppVersion(info){
   if(typeof info?.version!=='string'||!/^\d+\.\d+\.\d+$/.test(info.version))return;
   for(const label of document.querySelectorAll('[data-app-version]'))label.textContent='版本 v'+info.version;
 }
 fetch('/healthz',{cache:'no-store'}).then(response=>response.ok?response.json():null).then(showAppVersion).catch(()=>{});
-api('data').then(showApp).catch(showLogin);
+restoreWorkspace();
