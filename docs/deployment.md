@@ -21,9 +21,9 @@ docker compose logs banxu
 
 ## GitHub Actions 发布镜像
 
-[发布工作流](../.github/workflows/docker.yml)在应用源码、测试或构建配置发生变化时，并行运行应用测试和跨月排班回归。README、部署指南等纯文档提交会跳过这个工作流。
+[发布工作流](../.github/workflows/docker.yml)只在推送 `vX.Y.Z` Git 标签时运行。自动发布不执行应用测试或跨月排班回归。本地可按需运行 `npm run check` 和 `npm test`。
 
-正式发布要推送与 `package.json` 一致的 `vX.Y.Z` Git 标签。工作流会先比较上一个版本标签和当前标签的应用源码及 Docker 构建配置。存在变化且测试通过时才构建镜像，并同时发布版本标签和 `latest`。仅改文档或只改版本号，无需打发布标签。
+正式发布标签必须与 `package.json` 的版本一致。工作流会比较上一个版本标签和当前标签的应用源码及 Docker 构建配置，有变化时才构建镜像，并同时发布版本标签和 `latest`。仅改文档或只改版本号，无需打发布标签。
 
 需要发布到自己的 Docker Hub 仓库时，先建立 `banxu` 仓库，再到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 配置以下两项。
 
