@@ -1,6 +1,6 @@
 services:
   banxu:
-    image: techzenlfow/banxu:latest
+    image: techzenflow/banxu:latest
     container_name: banxu
     ports:
       - "127.0.0.1:3000:3000"
