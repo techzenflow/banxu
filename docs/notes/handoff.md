@@ -260,7 +260,7 @@
 用户提出如何部署到服务器，随后确认增加服务器部署功能。目标是在现有 Windows 本地版及既定智能排班约束不变的前提下，支持 Linux 服务器长期运行：Docker Compose 一键启动或 Node.js + systemd、Nginx HTTPS 反代、生产安全配置、健康检查、自动/手动备份、迁移恢复说明和操作审计。保持现有 JSON 数据格式，不强制迁移 SQLite；多实例和数据库升级尚未实施。用户在本次要求暂停，不再继续开发或部署。
 
 - 当前代码版本：`1.18.0`（`package.json` 和 CHANGELOG 已更新）。Git HEAD 仍为 `832b959` / `v1.17.0`，v1.18.0 全部改动尚未提交及打标签；不能称为已正式发布。Git 工作区有本轮预期修改和新增文件。
-- Spec / 实现：[服务器部署指南](../deployment.md)、[README](../../README.md)、[CHANGELOG](../changelog/CHANGELOG.md)、[Dockerfile](../../Dockerfile)、[Compose 配置](../../compose.yaml)、[生产配置及备份逻辑](../../deployment.js)、[服务端](../../server.js)、[部署单元测试](../../deployment-test.js)。现有智能排班规则沿用本文第1节及 v1.17.0 跨月交接更新。
+- Spec / 实现：[服务器部署指南](../deployment.md)、[README](../../README.md)、[CHANGELOG](../changelog/CHANGELOG.md)、[Dockerfile](../../Dockerfile)、[生产配置及备份逻辑](../../deployment.js)、[服务端](../../server.js)、[部署单元测试](../../deployment-test.js)。现有智能排班规则沿用本文第1节及 v1.17.0 跨月交接更新。
 - 默认本地 Windows 仍监听 127.0.0.1；生产通过 `NODE_ENV=production`、`HOST`、`PORT`、`SCHEDULE_DATA_DIR`、`TRUST_PROXY`、`AUTO_BACKUP`、`AUDIT_LOG`、`ADMIN_PASSWORD` / `ADMIN_PASSWORD_FILE` 配置。Compose 容器内监听 0.0.0.0:3000，宿主机仅绑定回环地址，使用命名卷持久化数据并由 Nginx 终止 TLS。
 - 本轮没有在真实服务器、现有日历或真实数据上执行部署、重启、迁移或恢复，也没有修改 `data/schedule.json`。没有用户服务器地址、SSH 授权或域名配置。
 

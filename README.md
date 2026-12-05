@@ -4,22 +4,33 @@
 
 ## Docker 快速部署
 
-正式镜像为 `techzenflow/banxu`，由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。新部署时，在服务器的专用目录下载发布配置并保存为 `docker-compose.yml`。
+正式镜像由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。在服务器部署目录中，将以下内容保存为 `docker-compose.yml`。
 
-```bash
-curl -fL https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml -o docker-compose.yml &&
-  docker compose up -d --pull always
+```yaml
+services:
+  banxu:
+    image: techzenflow/banxu:latest
+    container_name: banxu
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    volumes:
+      - ./banxu_data:/app/data
 ```
 
-这份配置使用发布镜像，挂载当前部署目录（`./:/app/data`），并将端口绑定在服务器的 `127.0.0.1:3000`。本机可访问 `http://127.0.0.1:3000/healthz` 检查状态，远程登录使用 HTTPS 反向代理。源码构建配置 `compose.yaml` 使用 `banxu-data` 命名卷，升级时请沿用原配置及其数据位置。
+在同一目录启动或更新。
 
-下载的配置固定镜像版本。升级固定版本时先修改原 Compose 文件的 `image` 标签。已使用 `latest` 的部署在原目录运行 `docker compose up -d --pull always` 即可拉取更新。升级、HTTPS 和迁移步骤见[服务器部署指南](docs/deployment.md)。可用版本见 [Docker Hub 标签](https://hub.docker.com/r/techzenflow/banxu/tags)。
+```bash
+docker compose up -d --pull always
+```
+
+这份配置将服务发布到宿主机的 3000 端口，数据存放在部署目录下的 `banxu_data/`。可用 `http://127.0.0.1:3000/healthz` 在服务器上检查状态。生产环境的会话 Cookie 要求远程浏览器通过 HTTPS 登录，反向代理和数据迁移步骤见[服务器部署指南](docs/deployment.md)。需要固定版本时，可从 [Docker Hub 标签](https://hub.docker.com/r/techzenflow/banxu/tags)选择版本。
 
 ### Docker 管理员密码
 
-- **首次初始化**：挂载的数据目录没有 `schedule.json`，且容器未设置 `ADMIN_PASSWORD` 或 `ADMIN_PASSWORD_FILE` 时，系统会创建空排班库，并在启动日志中输出账号 `admin` 的随机初始密码。可用 `docker compose logs -f banxu` 查看，按 Ctrl+C 退出日志查看。
-- **指定初始密码**：如果通过容器环境变量指定了密码，首次初始化会使用该密码，日志中不会显示它。生产环境中自定义的初始密码须为 12–200 字符，且不能使用 Windows 本地默认密码。
-- **已有数据库**：使用 `schedule.json` 中的账号和密码。重启容器、更新镜像或重新设置初始密码变量都不会重置密码。登录后可在「系统设置 → 修改密码」修改。
+- **首次初始化**：上面的配置没有指定初始密码。若 `banxu_data/schedule.json` 尚不存在，系统会创建空排班库，并在启动日志中输出 `admin` 的随机初始密码。用 `docker compose logs -f banxu` 查看，按 Ctrl+C 退出日志查看。
+- **已有数据库**：系统沿用 `banxu_data/schedule.json` 中的账号和密码。重启容器或更新镜像会继续使用原密码。登录后可在「系统设置 → 修改密码」修改。
+- **自定义配置**：首次初始化前可在容器中设置 `ADMIN_PASSWORD`，或用 `ADMIN_PASSWORD_FILE` 指向密码文件。自定义密码须为 12–200 字符，且不能使用 Windows 本地默认密码。启动日志只显示系统自动生成的密码。
 
 ## Windows 本地运行
 

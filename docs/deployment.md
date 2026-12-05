@@ -4,21 +4,20 @@
 
 ## 使用已发布的 Docker 镜像
 
-正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。新部署时，在专用目录将发布配置下载为 `docker-compose.yml` 并启动。
+正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。把 [README 的快速部署示例](../README.md#docker-快速部署)保存为 `docker-compose.yml`，在专用部署目录运行以下命令。示例使用 `latest`、映射宿主机 3000 端口，并把数据保存在 `./banxu_data`。
 
 ```bash
-curl -fL https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml -o docker-compose.yml
 docker compose up -d --pull always
 docker compose logs banxu
 ```
 
-发布配置固定镜像版本，将 Compose 文件所在目录挂载到容器的 `/app/data`，以 `root` 运行容器，并将端口绑定到服务器的 `127.0.0.1:3000`。升级时在原部署目录先备份数据。固定版本的部署先修改 `image` 标签，使用 `latest` 的部署直接执行上面的启动命令。
+镜像以 `root` 运行，容器的数据目录是 `/app/data`。升级时在原部署目录先备份数据并沿用已有挂载。固定版本的部署先修改 `image` 标签，使用 `latest` 的部署直接执行上面的启动命令。
 
-已有部署可以沿用原文件名。目录中有多份配置，或使用了 `compose.dockerhub.yaml` 等自定义文件名时，在命令中用 `docker compose -f 文件名` 指定实际配置。
+已有部署可以沿用原文件名。目录中有多份配置或使用自定义文件名时，用 `docker compose -f 文件名` 指定实际配置。
 
-首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次初始化的日志中，请妥善保管日志并在登录后修改密码。
+使用上述配置且挂载的数据目录没有 `schedule.json` 时，班序会创建空排班库，并在日志中输出账号 `admin` 的随机初始密码。已有数据库时沿用原账号和密码。请妥善保管包含初始密码的启动日志，并在登录后修改密码。
 
-源码用的 [compose.yaml](../compose.yaml) 通过 `build: .` 构建，使用 `banxu-data` 命名卷，并读取 `.env` 中的 `BANXU_PORT` 和 `ADMIN_PASSWORD`。调整发布部署的端口时，修改部署目录里 `docker-compose.yml` 的宿主机端口映射，同时修改 Nginx 上游端口。从源码部署切换到发布镜像前，按下方说明迁移原有数据。
+旧部署如果使用命名卷或其他挂载目录，切换到 README 示例的 `./banxu_data` 前，请按下方说明迁移原有数据。
 
 ## GitHub Actions 发布镜像
 
@@ -32,6 +31,8 @@ docker compose logs banxu
 Docker Hub 首页只保留班序简介和 GitHub 项目链接。将 [Docker Hub 首页文档](dockerhub.md) 的修改推送到 `main` 后，[首页同步工作流](../.github/workflows/dockerhub-overview.yml)会单独更新首页，无需构建镜像。若镜像推送令牌没有编辑仓库介绍的权限，可为同步工作流配置具备该权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
 
 ## Nginx HTTPS
+
+如果 Nginx 与班序在同一台服务器，可将 Compose 中的 `"3000:3000"` 改为 `"127.0.0.1:3000:3000"`，让流量通过 Nginx 进入。需要记录反向代理转发的客户端地址时，可在这种回环部署下为容器设置 `TRUST_PROXY: "1"`，并使用下方覆盖 `X-Real-IP` 的配置。
 
 将域名解析到服务器，先申请可信 TLS 证书。以下域名、端口及证书路径须替换成实际值。可在 `/etc/nginx/sites-available/banxu` 建立配置并启用。
 
