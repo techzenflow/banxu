@@ -4,19 +4,22 @@
 
 ## Docker 快速部署
 
-正式镜像为 `techzenflow/banxu`，由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。在专用部署目录将发布配置保存为 `docker-compose.yml`，然后启动。
+正式镜像为 `techzenflow/banxu`，由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。新部署时，在服务器的专用目录下载发布配置并保存为 `docker-compose.yml`。
 
 ```bash
 curl -fL https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml -o docker-compose.yml &&
-  docker compose up -d --pull always &&
-  docker compose logs banxu
+  docker compose up -d --pull always
 ```
 
-- 首次初始化会创建空排班库，并在启动日志中输出 `admin` 的随机初始密码。可在「系统设置」修改密码。
-- 数据保存在 `docker-compose.yml` 所在目录。宿主机端口默认绑定 `127.0.0.1:3000`，远程登录通过 HTTPS 反向代理。
-- 下载的配置固定镜像版本。固定版本的部署升级前先修改 `image` 标签，使用 `latest` 的部署可在原目录运行 `docker compose up -d --pull always` 更新。
+这份配置使用发布镜像，挂载当前部署目录（`./:/app/data`），并将端口绑定在服务器的 `127.0.0.1:3000`。本机可访问 `http://127.0.0.1:3000/healthz` 检查状态，远程登录使用 HTTPS 反向代理。源码构建配置 `compose.yaml` 使用 `banxu-data` 命名卷，升级时请沿用原配置及其数据位置。
 
-已有部署请沿用原配置和数据目录。升级、HTTPS、迁移及运维步骤见[服务器部署指南](docs/deployment.md)。可用版本见 [Docker Hub 标签](https://hub.docker.com/r/techzenflow/banxu/tags)。
+下载的配置固定镜像版本。升级固定版本时先修改原 Compose 文件的 `image` 标签。已使用 `latest` 的部署在原目录运行 `docker compose up -d --pull always` 即可拉取更新。升级、HTTPS 和迁移步骤见[服务器部署指南](docs/deployment.md)。可用版本见 [Docker Hub 标签](https://hub.docker.com/r/techzenflow/banxu/tags)。
+
+### Docker 管理员密码
+
+- **首次初始化**：挂载的数据目录没有 `schedule.json`，且容器未设置 `ADMIN_PASSWORD` 或 `ADMIN_PASSWORD_FILE` 时，系统会创建空排班库，并在启动日志中输出账号 `admin` 的随机初始密码。可用 `docker compose logs -f banxu` 查看，按 Ctrl+C 退出日志查看。
+- **指定初始密码**：如果通过容器环境变量指定了密码，首次初始化会使用该密码，日志中不会显示它。生产环境中自定义的初始密码须为 12–200 字符，且不能使用 Windows 本地默认密码。
+- **已有数据库**：使用 `schedule.json` 中的账号和密码。重启容器、更新镜像或重新设置初始密码变量都不会重置密码。登录后可在「系统设置 → 修改密码」修改。
 
 ## Windows 本地运行
 
@@ -24,7 +27,7 @@ curl -fL https://raw.githubusercontent.com/techzenflow/banxu/main/compose.docker
 2. 双击 `启动排班系统.bat`，或在项目目录运行 `npm start`。
 3. 打开 `http://127.0.0.1:3000`。未指定 `PORT` 且 3000 端口不可用时会尝试 3001，以启动窗口为准。
 
-本地首次初始化会填入示例排班，账号为 `admin`，默认密码为 `Admin@123`。可以在初始化前用 `ADMIN_PASSWORD` 指定初始密码，已有数据库沿用原密码。数据默认保存在 `data/`。
+Windows 直接运行时，非生产模式下首次创建数据库会填入示例排班，账号为 `admin`。未配置初始密码时使用 `Admin@123`，也可在初始化前设置 `ADMIN_PASSWORD`。已有数据库沿用原密码，默认位置是 `data/schedule.json`。
 
 ## 工作台
 
