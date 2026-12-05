@@ -32,8 +32,14 @@ const holidays=new HolidayStore(root);
 const hash = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
 const dateKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const id = () => crypto.randomUUID();
+const databaseExists = fs.existsSync(dbPath);
+const generatedAdminPassword = settings.production && !databaseExists &&
+  !process.env.ADMIN_PASSWORD && !process.env.ADMIN_PASSWORD_FILE
+  ? crypto.randomBytes(24).toString('hex')
+  : null;
 function initial() {
   const salt = crypto.randomBytes(16).toString('hex');
+  const password = generatedAdminPassword ?? deployment.initialPassword(process.env,settings.production);
   const people = ['张晓雨','李明','王悦','陈晨','刘佳','赵宇'].map((name,i)=>({id:id(),name,department:i<3?'运营组':'服务组'}));
   const shifts = [{id:id(),name:'早班',start:'08:00',end:'16:00',color:'blue'},{id:id(),name:'中班',start:'12:00',end:'20:00',color:'green'},{id:id(),name:'晚班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}];
   const today = new Date(), entries = [];
@@ -42,9 +48,9 @@ function initial() {
     if(d%7===0) continue;
     for(let j=0;j<2;j++) entries.push({id:id(),date,personId:people[(d+j*2)%people.length].id,shiftId:shifts[(d+j)%3].id,note:d===today.getDate()&&j===0?'交接班时核对设备与值班记录':''});
   }
-  return {account:{username:'admin',salt,password:hash(deployment.initialPassword(process.env,settings.production),salt)},people,shifts,entries,notes:{},swaps:[]};
+  return {account:{username:'admin',salt,password:hash(password,salt)},people,shifts,entries,notes:{},swaps:[]};
 }
-let db = fs.existsSync(dbPath)? JSON.parse(fs.readFileSync(dbPath,'utf8')):initial();
+let db = databaseExists ? JSON.parse(fs.readFileSync(dbPath,'utf8')) : initial();
 db.swaps ??= [];
 db.smartRoster ??= [];
 db.smartMonths ??= {};
@@ -58,6 +64,7 @@ if(!Array.isArray(db.accounts)){
   const legacy=db.account;db.accounts=[{id:id(),username:legacy.username,name:'系统管理员',salt:legacy.salt,password:legacy.password,role:'admin',active:true,owner:true,createdAt:new Date().toISOString(),lastLoginAt:null}];delete db.account;save();
 }else if(!fs.existsSync(dbPath))save();
 if(settings.production&&db.accounts.some(a=>a.active&&a.role==='admin'&&passwordMatches(a,'Admin@123')))throw new Error('生产环境禁止使用默认管理员密码，请先在原环境修改密码再迁移');
+if (generatedAdminPassword) console.log(`首次初始化成功，管理员 admin 的初始密码：${generatedAdminPassword}`);
 const sessions = new Map();
 const backupSettingsPath=path.join(root,'backup-settings.json');
 let automaticBackup=settings.autoBackup;

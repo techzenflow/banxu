@@ -15,6 +15,15 @@
 
 镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
 
+已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。文件所在目录需允许容器用户写入，并会挂载为数据目录。
+
+```bash
+docker compose -f compose.dockerhub.yaml up -d --pull always
+docker compose -f compose.dockerhub.yaml logs banxu
+```
+
+首次创建数据库时，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和密码。初始密码会保留在首次启动的日志中，请妥善保管日志并在登录后修改密码。
+
 ## Docker Compose（推荐）
 
 安装 Docker Engine 和 Compose 插件（[官方文档](https://docs.docker.com/engine/install/)，按服务器系统选择），上传项目目录至 `/opt/banxu`，不要把真实 `data/` 或 `.env` 提交到 Git。
@@ -29,7 +38,7 @@ docker compose ps
 curl -f http://127.0.0.1:3000/healthz
 ```
 
-在 `.env` 中设置独立的至少12字符管理员密码 `ADMIN_PASSWORD`，不要使用默认密码。初始化后可从 `.env` 删除密码；已创建账号的密码不会被此变量修改。`BANXU_PORT` 可修改宿主机端口，容器内仍为3000。Compose 仅把端口映射到宿主机回环地址，不能直接通过公网端口访问；应先配置 HTTPS。
+可在 `.env` 中通过 `ADMIN_PASSWORD` 指定独立的 12–200 字符管理员初始密码。留空时，应用在首次创建数据库时生成随机密码并写入启动日志，可用 `docker compose logs banxu` 查看。已创建账号的密码由数据库保存。`BANXU_PORT` 可修改宿主机端口，容器内仍为3000。Compose 将端口映射到宿主机回环地址，浏览器远程访问使用 HTTPS 反向代理。
 
 ### Nginx HTTPS
 
@@ -77,7 +86,7 @@ sudo nano /etc/banxu/banxu.env
 sudo chmod 600 /etc/banxu/banxu.env
 ```
 
-环境文件内容（首次部署时将密码替换为自己的独立密码）：
+环境文件可留空，首次启动生成的随机密码可用 `journalctl -u banxu` 查看。也可通过 `ADMIN_PASSWORD` 指定初始密码，例如：
 
 ```dotenv
 ADMIN_PASSWORD=replace-with-your-own-strong-password

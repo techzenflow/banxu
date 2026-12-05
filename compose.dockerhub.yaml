@@ -1,0 +1,11 @@
+services:
+  banxu:
+    image: techzenlfow/banxu:latest
+    container_name: banxu
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    volumes:
+      - ./:/app/data
+    environment:
+      TRUST_PROXY: "1"

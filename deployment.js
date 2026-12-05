@@ -16,7 +16,7 @@ function config(env = process.env) {
 
 function initialPassword(env, production) {
   const password = env.ADMIN_PASSWORD || (env.ADMIN_PASSWORD_FILE ? fs.readFileSync(env.ADMIN_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, '') : '');
-  if (production && (password.length < 12 || password.length > 200 || password === 'Admin@123')) throw new Error('首次生产部署必须设置至少12字符的独立管理员密码（ADMIN_PASSWORD 或 ADMIN_PASSWORD_FILE）');
+  if (production && (password.length < 12 || password.length > 200 || password === 'Admin@123')) throw new Error('通过 ADMIN_PASSWORD 或 ADMIN_PASSWORD_FILE 指定的生产环境初始密码须为 12–200 个字符且不能使用本地默认密码');
   return password || 'Admin@123';
 }
 
