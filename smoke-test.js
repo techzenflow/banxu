@@ -24,7 +24,11 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Server start timeout')),10000);child.stdout.once('data',()=>{clearTimeout(timer);resolve();});child.once('error',reject);child.once('exit',code=>reject(new Error('Server exited '+code)));});
     const homepage=await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(homepage.status,200);
-    assert.equal((await homepage.text()).match(/data-app-version/g).length,2);
+    const initialHtml=await homepage.text();
+    assert.equal(initialHtml.match(/data-app-version/g).length,3);
+    assert.match(initialHtml, /id="startup"/);
+    assert.ok(initialHtml.includes('版本 v'+require('./package.json').version));
+    assert.doesNotMatch(initialHtml, /__APP_VERSION__/);
     const healthy=await fetch(`http://127.0.0.1:${port}/healthz`);
     assert.deepEqual(await healthy.json(),{ok:true,version:require('./package.json').version});
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'server.lock'),'utf8')).pid,child.pid);

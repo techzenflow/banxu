@@ -191,11 +191,19 @@
 
 .mobile-nav-toggle{display:none}
 .app-navigation{display:contents}
+.startup{max-width:420px;margin:15vh auto 0;padding:24px;line-height:1.6}
+.startup h1{margin:0 0 8px}
+.startup p{margin:0 0 12px}
+.startup a{display:inline-block;color:var(--accent);padding:8px 0}
+.startup .app-version{display:block;margin-top:10px}
+.calendar-filter-toggle,.mobile-day-dot{display:none}
 
 @media screen and (max-width:600px){
   .app{grid-template-columns:minmax(0,1fr)}
   .sidebar{
     display:grid;
+    position:static;
+    height:auto;
     grid-template-columns:minmax(0,1fr) auto auto;
     gap:8px 12px;
     padding:8px 12px;
@@ -208,8 +216,9 @@
   .sidebar .brand div{display:block}
   .sidebar .brand small{display:none}
   .mobile-nav-toggle{display:block}
-  .side-foot{grid-column:3;grid-row:1;margin:0}
-  #logout{padding:8px 0;min-height:40px}
+  .side-foot{grid-column:3;grid-row:1;margin:0;padding:0;border:0}
+  .side-foot .avatar{display:none}
+  #logout{display:block;padding:8px 0;min-height:40px}
   .app-navigation{display:none;grid-column:1/-1;min-width:0}
   .mobile-nav-toggle[aria-expanded=true]+.app-navigation{display:block}
   .sidebar .nav-label{display:block;padding:8px 4px 4px}
@@ -230,4 +239,46 @@
   footer,.modal-actions{flex-wrap:wrap}
   footer{gap:4px 12px}
   .table-panel{padding:12px}
+
+  .login{align-content:center;min-height:100vh;min-height:100svh}
+  .login-art{padding:0 24px;background:#fff;color:#1c2939}
+  .login-art .brand{margin:0;font-size:20px}
+  .login-art .brand small,.login-art h1,.login-art p{display:none}
+  .login-art .logo{background:var(--accent);color:#fff;width:36px;height:36px}
+  .login-panel{padding:24px}
+  .login-panel h2{font-size:25px}
+  .login-panel input{font-size:16px}
+
+  .calendar-page{display:flex;flex-direction:column;gap:12px}
+  .calendar-page>.page-heading{display:contents}
+  .calendar-page>.page-heading h1{margin:0}
+  .calendar-page>.page-heading p{display:none}
+  .calendar-page>.workspace{order:1;gap:12px}
+  .calendar-page>.cards{order:2;margin:0}
+  .calendar-heading-actions{order:3}
+  .calendar-page .legend{display:none}
+  .calendar-page .calendar-toolbar{align-items:center}
+  .calendar-page .month-control{gap:4px}
+  .calendar-page .month-control .icon{width:34px;height:38px}
+  .calendar-page .month-selectors input[type=month]{width:130px;min-width:0}
+  .calendar-page .month-control>.badge{display:none}
+  .calendar-page #today,.calendar-filter-toggle{padding:8px 10px}
+  .calendar-filter-toggle{display:block}
+  .calendar-filter-toggle[aria-expanded=false]+.filters{display:none}
+  .calendar-page .filters{width:100%}
+  .calendar-page .smart-calendar-scroll .calendar-grid{min-width:0}
+  .calendar-page .calendar-grid .weekday{padding:7px 0}
+  .calendar-page .calendar-grid .day{
+    min-height:44px;
+    display:grid;
+    grid-template-rows:26px 5px;
+    align-content:center;
+    justify-items:center;
+    padding:3px 0;
+  }
+  .calendar-page .calendar-grid .day-top{display:grid;place-items:center;margin:0}
+  .calendar-page .day-top>:not(.day-number),.calendar-day-content{display:none}
+  .mobile-day-dot{display:block;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .calendar-page .detail-title{margin-bottom:10px;padding-bottom:10px}
+  .calendar-page .detail-title .eyebrow{display:none}
 }
