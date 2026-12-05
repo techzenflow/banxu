@@ -21,7 +21,11 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
 (async()=>{
   try{
     await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Server start timeout')),10000);child.stdout.once('data',()=>{clearTimeout(timer);resolve();});child.once('error',reject);child.once('exit',code=>reject(new Error('Server exited '+code)));});
-    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status,200);
+    const homepage=await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(homepage.status,200);
+    assert.equal((await homepage.text()).match(/data-app-version/g).length,2);
+    const healthy=await fetch(`http://127.0.0.1:${port}/healthz`);
+    assert.deepEqual(await healthy.json(),{ok:true,version:require('./package.json').version});
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'server.lock'),'utf8')).pid,child.pid);
     assert.equal(fs.existsSync(path.join(dir,'server.lock.recovery')),false);
     const duplicate=spawnSync(process.execPath,['server.js'],{env:{...process.env,PORT:String(port+1),SCHEDULE_DATA_DIR:dir,HOLIDAY_AUTO_SYNC:'0'},encoding:'utf8',timeout:5000});
@@ -149,6 +153,14 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.match(legacyBackupHistory.innerHTML,/全部系统数据/);
     assert.match(legacyBackupHistory.innerHTML,/1 份/);
     assert.match(legacyBackupHistory.innerHTML,/data-restore/);
+    const versionLabels=[{textContent:'后台版本未报告'},{textContent:'后台版本未报告'}];
+    const defaultQuery=context.document.querySelectorAll;
+    context.document.querySelectorAll=selector=>selector==='[data-app-version]'?versionLabels:defaultQuery(selector);
+    vm.runInContext('showAppVersion({ok:true})',context);
+    assert.ok(versionLabels.every(label=>label.textContent==='后台版本未报告'));
+    vm.runInContext(`showAppVersion({ok:true,version:${JSON.stringify(require('./package.json').version)}})`,context);
+    assert.ok(versionLabels.every(label=>label.textContent==='版本 v'+require('./package.json').version));
+    context.document.querySelectorAll=defaultQuery;
     const swapComparisonUI=vm.runInContext(`(()=>{
       personFilter=filteredSwapPerson;
       try{

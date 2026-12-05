@@ -4,7 +4,7 @@
 
 ## GitHub Actions 发布镜像
 
-[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签会发布同名镜像标签，例如 `techzenflow/banxu:v1.21.1`。部署时使用明确的版本标签。
+[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签时，会将同一份镜像同时发布为该版本标签和 `latest`。选择版本标签可以固定部署版本。使用 `latest` 的实例执行 `docker compose up -d --pull always` 即可拉取当前发布版本。
 
 在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
 
@@ -170,7 +170,7 @@ sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 
 - 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
 - 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
-- `/healthz` 是无敏感业务数据的进程健康检查；不代表智能排班求解一定可行。
+- `/healthz` 返回服务状态和后台版本。登录页和工作台页脚也显示后台版本。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。
 - SQLite 迁移和多进程/多副本并发属于后续独立升级，需要先验证全部排班数据无损迁移，目前不在此版本中强制切换。
 - 本地 Windows 版可继续使用本机 HTTP。仅 `NODE_ENV=production` 启用生产安全策略。

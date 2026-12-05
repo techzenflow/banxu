@@ -123,7 +123,7 @@ const server=http.createServer(async(req,res)=>{
   const ip = deployment.clientAddress(req,settings);
   const audit = auditRequests?.(req,res,p,ip) ?? {};
   try{
-    if(p==='/healthz'&&req.method==='GET')return json(res,200,{ok:true});
+    if(p==='/healthz'&&req.method==='GET')return json(res,200,{ok:true,version});
     if(!p.startsWith('/api/')){
       const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'}, file=files[p];
       if(!file){res.writeHead(404);return res.end('Not found');}

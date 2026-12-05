@@ -1011,4 +1011,9 @@ function auditLogs(){
   loadAuditHistory($('#auditHistory'));
 }
 function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();}
+function showAppVersion(info){
+  if(typeof info?.version!=='string'||!/^\d+\.\d+\.\d+$/.test(info.version))return;
+  for(const label of document.querySelectorAll('[data-app-version]'))label.textContent='版本 v'+info.version;
+}
+fetch('/healthz',{cache:'no-store'}).then(response=>response.ok?response.json():null).then(showAppVersion).catch(()=>{});
 api('data').then(showApp).catch(showLogin);
