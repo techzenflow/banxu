@@ -31,7 +31,7 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw new Error(j.error||'请求失败');}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
+function showLogin(){closeMobileNavigation(false);hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view='month';calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go('calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
@@ -41,19 +41,42 @@ $('#logout').onclick=async()=>{try{await api('logout',{});}finally{showLogin();}
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
 $('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
 const mobileNavToggle=$('#mobileNavToggle');
-const mobileNavOpen=()=>mobileNavToggle?.getAttribute('aria-expanded')==='true';
-if(mobileNavToggle)mobileNavToggle.onclick=()=>mobileNavToggle.setAttribute('aria-expanded',String(!mobileNavOpen()));
-$('#app .sidebar').addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&mobileNavOpen()){
-    mobileNavToggle.setAttribute('aria-expanded','false');
-    mobileNavToggle.focus();
-  }
-});
+const mobileNavigation=$('#mobileNavigation');
+const sidebar=$('#app .sidebar');
+const mobileLayout=typeof window==='undefined'?null:window.matchMedia('(max-width:600px)');
+
+function closeMobileNavigation(returnFocus=true){
+  if(!mobileNavigation?.open)return;
+  mobileNavigation.close();
+  $('#app').prepend(sidebar);
+  mobileNavToggle.setAttribute('aria-expanded','false');
+  if(returnFocus&&mobileLayout?.matches&&!$('#app').hidden)mobileNavToggle.focus();
+}
+
+if(mobileNavToggle&&mobileNavigation&&sidebar){
+  const closeButton=$('#mobileNavClose');
+  mobileNavToggle.onclick=()=>{
+    if(!mobileLayout?.matches||mobileNavigation.open)return;
+    mobileNavigation.append(sidebar);
+    mobileNavigation.showModal();
+    mobileNavToggle.setAttribute('aria-expanded','true');
+    closeButton.focus();
+  };
+  closeButton.onclick=()=>closeMobileNavigation();
+  mobileNavigation.oncancel=event=>{
+    event.preventDefault();
+    closeMobileNavigation();
+  };
+  mobileNavigation.onclick=event=>{
+    if(event.target===mobileNavigation)closeMobileNavigation();
+  };
+  mobileLayout?.addEventListener('change',event=>{
+    if(!event.matches)closeMobileNavigation(false);
+  });
+}
+
 document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
-  if(mobileNavOpen()&&mobileNavToggle.getClientRects().length){
-    mobileNavToggle.setAttribute('aria-expanded','false');
-    mobileNavToggle.focus();
-  }
+  closeMobileNavigation();
   go(button.dataset.page);
 });
 function go(p){
@@ -65,7 +88,12 @@ function go(p){
   if(p==='backups'&&page!=='backups')backupPage=1;
   if(p==='audit'&&page!=='audit'){auditDay='';auditCursors=[];}
   page=p;
-  document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(settingsPage?'settings':p)));
+  document.querySelectorAll('[data-page]').forEach(button=>{
+    const current=button.dataset.page===(settingsPage?'settings':p);
+    button.classList.toggle('active',current);
+    if(current)button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
   $('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份',audit:'系统设置 / 审计日志'}[p];
   render();
 }
