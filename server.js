@@ -39,7 +39,7 @@ const id = () => crypto.randomUUID();
 const databaseExists = fs.existsSync(dbPath);
 const generatedAdminPassword = settings.production && !databaseExists &&
   !process.env.ADMIN_PASSWORD && !process.env.ADMIN_PASSWORD_FILE
-  ? crypto.randomBytes(24).toString('hex')
+  ? deployment.generateAdminPassword()
   : null;
 function initial() {
   const salt = crypto.randomBytes(16).toString('hex');

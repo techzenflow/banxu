@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {config,initialPassword,clientAddress,cookie,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,createSnapshot,listSnapshots,readBackupRetention,saveBackupRetention,expireSnapshots}=require('./deployment');
+const {config,generateAdminPassword,initialPassword,clientAddress,cookie,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,createSnapshot,listSnapshots,readBackupRetention,saveBackupRetention,expireSnapshots}=require('./deployment');
 const {readAuditPage}=require('./audit');
 const dockerfile=fs.readFileSync(path.join(__dirname,'Dockerfile'),'utf8');
 assert.ok(dockerfile.split(/\r?\n/).some(line=>/^COPY\s/.test(line)&&line.split(/\s+/).includes('backup.js')), 'Docker 镜像必须包含手动备份入口');
@@ -16,6 +16,12 @@ assert.throws(()=>initialPassword({},true));
 assert.throws(()=>initialPassword({ADMIN_PASSWORD:'Admin@123'},true));
 assert.equal(initialPassword({ADMIN_PASSWORD:'UniqueTestPassword'},true),'UniqueTestPassword');
 assert.equal(initialPassword({},false),'Admin@123');
+for (let attempt = 0; attempt < 32; attempt++) {
+  const password = generateAdminPassword();
+  assert.equal(password.length,16);
+  assert.ok(/^[A-HJ-NP-Za-km-z2-9!@%+=_-]+$/.test(password));
+  for (const group of [/[A-Z]/,/[a-z]/,/[2-9]/,/[!@%+=_-]/]) assert.ok(group.test(password));
+}
 assert.match(cookie(prod,'example',86400),/; Secure$/);
 assert.doesNotMatch(cookie(config({}),'example',86400),/Secure/);
 const req={headers:{'x-real-ip':'192.0.2.1'},socket:{remoteAddress:'127.0.0.1'}};

@@ -28,7 +28,7 @@ docker compose up -d --pull always
 
 ### Docker 管理员密码
 
-- **首次初始化**：上面的配置没有指定初始密码。若 `banxu_data/schedule.json` 尚不存在，系统会创建空排班库，并在启动日志中输出 `admin` 的随机初始密码。用 `docker compose logs -f banxu` 查看，按 Ctrl+C 退出日志查看。
+- **首次初始化**：上面的配置没有指定初始密码。若 `banxu_data/schedule.json` 尚不存在，系统会创建空排班库，并在日志中输出 `admin` 的随机初始密码。密码长 16 个字符，包含大小写字母、数字和符号。用 `docker compose logs -f banxu` 查看，按 Ctrl+C 退出日志查看。首次初始化不会生成备份。
 - **已有数据库**：系统沿用 `banxu_data/schedule.json` 中的账号和密码。重启容器或更新镜像会继续使用原密码。登录后可在「系统设置 → 修改密码」修改。
 - **自定义配置**：首次初始化前可在容器中设置 `ADMIN_PASSWORD`，或用 `ADMIN_PASSWORD_FILE` 指向密码文件。自定义密码须为 12–200 字符，且不能使用 Windows 本地默认密码。启动日志只显示系统自动生成的密码。
 

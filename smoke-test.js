@@ -31,6 +31,8 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.doesNotMatch(initialHtml, /__APP_VERSION__/);
     const healthy=await fetch(`http://127.0.0.1:${port}/healthz`);
     assert.deepEqual(await healthy.json(),{ok:true,version:require('./package.json').version});
+    assert.equal(fs.existsSync(path.join(dir,'snapshots')),false);
+    assert.equal(fs.existsSync(path.join(dir,'backups')),false);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'server.lock'),'utf8')).pid,child.pid);
     assert.equal(fs.existsSync(path.join(dir,'server.lock.recovery')),false);
     const duplicate=spawnSync(process.execPath,['server.js'],{env:{...process.env,PORT:String(port+1),SCHEDULE_DATA_DIR:dir,HOLIDAY_AUTO_SYNC:'0'},encoding:'utf8',timeout:5000});

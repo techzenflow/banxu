@@ -14,6 +14,16 @@ function config(env = process.env) {
     audit: production || env.AUDIT_LOG === '1'};
 }
 
+function generateAdminPassword() {
+  const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@%+=_-'];
+  const alphabet = groups.join('');
+  let characters;
+  do {
+    characters = Array.from({length: 16}, () => alphabet[crypto.randomInt(alphabet.length)]);
+  } while (!groups.every(group => characters.some(character => group.includes(character))));
+  return characters.join('');
+}
+
 function initialPassword(env, production) {
   const password = env.ADMIN_PASSWORD || (env.ADMIN_PASSWORD_FILE ? fs.readFileSync(env.ADMIN_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, '') : '');
   if (production && (password.length < 12 || password.length > 200 || password === 'Admin@123')) throw new Error('通过 ADMIN_PASSWORD 或 ADMIN_PASSWORD_FILE 指定的生产环境初始密码须为 12–200 个字符且不能使用本地默认密码');
@@ -262,4 +272,4 @@ function listSnapshots(root, requestedPage) {
   });
   return {files,page,pageSize:backupPageSize,total:names.length};
 }
-module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};
+module.exports = {config, generateAdminPassword, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};
