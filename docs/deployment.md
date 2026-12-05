@@ -15,7 +15,7 @@
 
 镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
 
-已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。文件所在目录需允许容器用户写入，并会挂载为数据目录。
+已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。应用在容器内以 `root` 用户运行，文件所在目录会挂载为数据目录。在常规 rootful Docker 上可以使用 root 所有的部署目录。
 
 ```bash
 docker compose -f compose.dockerhub.yaml up -d --pull always
@@ -146,7 +146,7 @@ docker compose run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh 
 docker compose up -d
 ```
 
-确保迁移文件允许容器内非 root 用户读取，但不要公开备份文件。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
+迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
 
 生产模式默认启用每日备份，本地模式默认关闭；系统所有者可在「系统设置 → 数据备份」切换，设置保存在 `backup-settings.json`。启动及每小时按 UTC 日期检查，当日已有未加密快照则不重复生成。网页快照位于数据目录 `snapshots/`，包含完整排班数据库（不含可重新同步的节假日缓存），支持可选密码加密、下载及恢复。自动快照不加密。网页恢复需要当前登录密码及确认，恢复前创建加密安全快照，成功后所有会话失效。历史不会自动删除，应定期复制到受保护存储并检查空间。
 
