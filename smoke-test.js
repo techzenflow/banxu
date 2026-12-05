@@ -14,7 +14,8 @@ const port=30471;
 const oldProcess=spawnSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'});
 assert.equal(oldProcess.status,0);
 fs.writeFileSync(path.join(dir,'server.lock'),JSON.stringify({pid:Number(oldProcess.stdout),host:'127.0.0.1',port}));
-const child=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),SCHEDULE_DATA_DIR:dir,ADMIN_PASSWORD:'TestPassword123',HOLIDAY_AUTO_SYNC:'0'},stdio:['ignore','pipe','inherit']});
+fs.writeFileSync(path.join(dir,'backup-settings.json'),'{"enabled":true}');
+const child=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),SCHEDULE_DATA_DIR:dir,ADMIN_PASSWORD:'TestPassword123',HOLIDAY_AUTO_SYNC:'0',AUTO_BACKUP:'1',AUDIT_LOG:'1'},stdio:['ignore','pipe','inherit']});
 let cookie='';
 async function request(route,body,calendarId='team'){const r=await fetch(`http://127.0.0.1:${port}/api/${route}`,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Connection:'close',Cookie:cookie,'X-Calendar-Id':calendarId},body:body===undefined?undefined:JSON.stringify(body)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body:await r.json()};}
 (async()=>{
@@ -66,7 +67,11 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     for(const entry of batchEntries.filter(entry=>entry.date===manualBatch.endDate)){
       assert.equal((await request('entry',{action:'delete',id:entry.id})).status,200);
     }
-    const plainBackup=await request('backups/create',{password:''}), encryptedBackup=await request('backups/create',{password:'BackupPassword123'});assert.equal(plainBackup.status,200);assert.equal(encryptedBackup.status,200);
+    assert.equal((await request('backups')).body.total,0);
+    assert.equal((await request('backups/create',{password:''})).status,400);
+    const sections=['accounts','team','calendars'];
+    const plainBackup=await request('backups/create',{sections}), encryptedBackup=await request('backups/create',{sections,password:'BackupPassword123'});assert.equal(plainBackup.status,200);assert.equal(encryptedBackup.status,200);
+    assert.match(plainBackup.body.name,/^banxu-/);
     const snapshots=await request('backups');assert.equal(snapshots.status,200);assert.deepEqual(snapshots.body.files.map(f=>f.encrypted).sort(),[false,true]);
     const downloaded=await fetch(`http://127.0.0.1:${port}/api/backups/download?name=${encryptedBackup.body.name}`,{headers:{Cookie:cookie}});assert.equal(downloaded.status,200);assert.equal((await downloaded.json()).encrypted,true);
     const beforeRestore=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
@@ -74,12 +79,28 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal((await request('backups/restore',{file:invalidFile,currentPassword:'TestPassword123',confirm:true})).status,400);
     assert.equal((await request('backups/restore',{name:encryptedBackup.body.name,password:'wrong',currentPassword:'TestPassword123',confirm:true})).status,400);
     assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeRestore);
-    assert.equal((await request('backups/settings',{enabled:true})).status,200);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'backup-settings.json'),'utf8')).enabled,true);
-    assert.equal((await request('backups')).body.automatic,true);
-    assert.equal((await request('backups/settings',{enabled:false})).status,200);
+    assert.equal((await request('backups/settings',{enabled:true})).status,404);
     assert.equal((await request('backups/restore',{name:encryptedBackup.body.name,password:'BackupPassword123',currentPassword:'TestPassword123',confirm:true})).status,200);
     assert.equal((await request('data')).status,401);assert.equal((await request('login',{username:'admin',password:'TestPassword123'})).status,200);
+    const partialBackup=await request('backups/create',{sections:['team']});
+    assert.equal(partialBackup.status,200);
+    const partialFile=JSON.parse(fs.readFileSync(path.join(dir,'snapshots',partialBackup.body.name),'utf8'));
+    assert.deepEqual(partialFile.sections,['team']);
+    assert.deepEqual(Object.keys(partialFile.data),['team']);
+    assert.equal((await request('note',{date:'2089-05-01',note:'备份审计不记录这条备注'})).status,200);
+    assert.equal((await request('backups/restore',{file:partialFile,currentPassword:'TestPassword123',confirm:true})).status,200);
+    const afterPartial=await request('login',{username:'admin',password:'TestPassword123'});
+    assert.equal(afterPartial.status,200);
+    assert.equal(afterPartial.body.notes['2089-05-01'],undefined);
+    assert.equal(afterPartial.body.account.id,login.body.account.id);
+    const auditDir=path.join(dir,'audit');
+    const auditText=fs.readdirSync(auditDir).map(file=>fs.readFileSync(path.join(auditDir,file),'utf8')).join('');
+    const audit=auditText.trim().split('\n').map(line=>JSON.parse(line));
+    assert.ok(audit.some(event=>event.route==='/api/login'&&event.outcome==='success'&&event.accountId===login.body.account.id&&event.requestId));
+    assert.ok(audit.some(event=>event.route==='/api/backups/download'&&event.outcome==='success'&&event.snapshot===encryptedBackup.body.name));
+    assert.ok(audit.some(event=>event.route==='/api/backups/restore'&&event.outcome==='rejected'));
+    assert.ok(audit.some(event=>event.route==='/api/backups/restore'&&event.outcome==='success'));
+    assert.doesNotMatch(auditText,/TestPassword123|BackupPassword123|备份审计不记录这条备注|sid=/);
     const batchFields=p=>({name:p.name,department:p.department||''}),batchAdd=await request('people-batch',{adds:[{name:'批量测试甲',department:'A组'},{name:'批量测试乙',department:'B组'}],updates:[],deletes:[]});assert.equal(batchAdd.status,200);const batchA=batchAdd.body.people.find(p=>p.name==='批量测试甲'),batchB=batchAdd.body.people.find(p=>p.name==='批量测试乙');assert.ok(batchA&&batchB);
     const mixedBatch=await request('people-batch',{adds:[{name:'批量测试丙',department:''}],updates:[{id:batchA.id,name:'批量修改甲',department:'新部门',previous:batchFields(batchA)}],deletes:[{id:batchB.id,previous:batchFields(batchB)}]});assert.equal(mixedBatch.status,200);const batchChanged=mixedBatch.body.people.find(p=>p.id===batchA.id),batchC=mixedBatch.body.people.find(p=>p.name==='批量测试丙');assert.equal(batchChanged.name,'批量修改甲');assert.equal(batchChanged.department,'新部门');assert.ok(batchC);assert.ok(!mixedBatch.body.people.some(p=>p.id===batchB.id));assert.deepEqual(mixedBatch.body.entries,login.body.entries);assert.deepEqual(mixedBatch.body.people.slice(0,login.body.people.length),login.body.people);
     const protectedPerson=login.body.people.find(p=>login.body.entries.some(e=>e.personId===p.id));assert.ok(protectedPerson);const blockedBatch=await request('people-batch',{adds:[{name:'不应保存',department:''}],updates:[{id:batchA.id,name:'不应修改',department:'',previous:batchFields(batchChanged)}],deletes:[{id:protectedPerson.id,previous:batchFields(protectedPerson)}]});assert.equal(blockedBatch.status,409);assert.match(blockedBatch.body.error,/未保存任何变更/);assert.deepEqual((await request('data')).body.people,mixedBatch.body.people);

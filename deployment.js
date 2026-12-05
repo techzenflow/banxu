@@ -11,7 +11,7 @@ function config(env = process.env) {
   if (!net.isIP(host)) throw new Error('HOST 必须是 IP 地址');
   if (!production && !['127.0.0.1', '::1'].includes(host)) throw new Error('非生产环境仅允许监听回环地址');
   return {production, host, port, secureCookie: production, trustProxy: production && env.TRUST_PROXY === '1',
-    autoBackup: production && env.AUTO_BACKUP !== '0', audit: production || env.AUDIT_LOG === '1'};
+    audit: production || env.AUDIT_LOG === '1'};
 }
 
 function initialPassword(env, production) {
@@ -76,7 +76,7 @@ function backup(directory, now = new Date()) {
   const base = path.join(directory, 'backups');
   fs.mkdirSync(base, {recursive: true, mode: 0o700});
   const stamp = now.toISOString().replace(/[:.]/g, '-');
-  const target = path.join(base, stamp);
+  const target = path.join(base, 'banxu-'+stamp);
   fs.mkdirSync(target,{mode:0o700});
   try {for (const name of ['schedule.json', 'holiday-cache.json']) {
     const source = path.join(directory, name);
@@ -94,21 +94,49 @@ function backup(directory, now = new Date()) {
   return target;
 }
 
-const backupName=/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}\.json$/;
-function encodeBackup(data,password='') {
+const backupName=/^(?:banxu-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}\.json$/;
+const backupSections = ['accounts', 'team', 'calendars'];
+const backupPageSize = 12;
+
+function scheduleData(source) {
+  const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[],smartRestGroups=[],smartFollowGroups=[]} = source;
+  return {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions,smartRestGroups,smartFollowGroups};
+}
+
+function selectBackupSections(sections) {
+  if (!Array.isArray(sections) || !sections.length || new Set(sections).size !== sections.length ||
+      sections.some(section => !backupSections.includes(section))) throw new Error('请选择至少一项有效的备份内容');
+  return backupSections.filter(section => sections.includes(section));
+}
+
+function backupFileSections(file) {
+  if (file?.format !== 'banxu-schedule-backup' || typeof file.encrypted !== 'boolean') throw new Error('不支持的备份格式');
+  if (file.version === 1) return backupSections;
+  if (file.version === 2) return selectBackupSections(file.sections);
+  throw new Error('不支持的备份格式');
+}
+
+function encodeBackup(data,password='',sections=null) {
   if(typeof password!=='string'||password.length>200)throw new Error('备份密码不能超过200字符');
-  const envelope={format:'banxu-schedule-backup',version:1,createdAt:new Date().toISOString(),encrypted:!!password};
+  const envelope={format:'banxu-schedule-backup',version:sections?2:1,createdAt:new Date().toISOString(),encrypted:!!password};
+  if (sections) envelope.sections = selectBackupSections(sections);
   if(!password)return {...envelope,data};
   const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),key=crypto.scryptSync(password,salt,32);
   const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
+  if (sections) cipher.setAAD(Buffer.from(JSON.stringify(envelope.sections)));
   const content=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
   return {...envelope,salt:salt.toString('hex'),iv:iv.toString('hex'),tag:cipher.getAuthTag().toString('hex'),content:content.toString('base64')};
 }
 function decodeBackup(file,password='') {
-  if(file?.format!=='banxu-schedule-backup'||file.version!==1||typeof file.encrypted!=='boolean')throw new Error('不支持的备份格式');
+  const sections = backupFileSections(file);
   if(!file.encrypted)return file.data;
   if(!password||typeof password!=='string'||password.length>200)throw new Error('请输入备份密码');
-  try{const decipher=crypto.createDecipheriv('aes-256-gcm',crypto.scryptSync(password,Buffer.from(file.salt,'hex'),32),Buffer.from(file.iv,'hex'));decipher.setAuthTag(Buffer.from(file.tag,'hex'));return JSON.parse(Buffer.concat([decipher.update(Buffer.from(file.content,'base64')),decipher.final()]).toString('utf8'));}catch{throw new Error('备份密码错误或文件已损坏');}
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm',crypto.scryptSync(password,Buffer.from(file.salt,'hex'),32),Buffer.from(file.iv,'hex'));
+    if (file.version === 2) decipher.setAAD(Buffer.from(JSON.stringify(sections)));
+    decipher.setAuthTag(Buffer.from(file.tag,'hex'));
+    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(file.content,'base64')),decipher.final()]).toString('utf8'));
+  } catch { throw new Error('备份密码错误或文件已损坏'); }
 }
 function validateRestore(data){
   const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -145,11 +173,54 @@ function validateRestore(data){
   for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
   return data;
 }
-function createSnapshot(root,data,password=''){
+function restoreBackup(file, password, current) {
+  const data = decodeBackup(file, password);
+  if (file.version === 1) return validateRestore(data);
+  const sections = backupFileSections(file);
+  if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== sections.length ||
+      sections.some(section => !Object.hasOwn(data, section))) throw new Error('备份内容与所选范围不符');
+
+  const next = {...current};
+  if (sections.includes('accounts')) next.accounts = data.accounts;
+  if (sections.includes('team')) {
+    if (!data.team || typeof data.team !== 'object' || Array.isArray(data.team)) throw new Error('团队日历备份内容无效');
+    Object.assign(next, scheduleData(data.team));
+  }
+  if (sections.includes('calendars')) next.calendars = data.calendars;
+  if (Array.isArray(next.accounts) && Array.isArray(next.calendars)) {
+    const accountIds = new Set(next.accounts.map(account => account?.id));
+    if (next.calendars.some(calendar => !accountIds.has(calendar?.ownerId) ||
+        (Array.isArray(calendar?.members) && calendar.members.some(member => !accountIds.has(member?.accountId))))) {
+      throw new Error('日历引用的账号在恢复后的系统中不存在。请使用账号匹配的备份，或同时备份并恢复账号与附加日历。');
+    }
+  }
+  return validateRestore(structuredClone(next));
+}
+
+function createSnapshot(root,data,password='',sections=backupSections){
   const dir=path.join(root,'snapshots');fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  const file=encodeBackup(data,password),name=file.createdAt.replace(/[:.]/g,'-')+'-'+crypto.randomBytes(4).toString('hex')+'.json';
+  const selected = selectBackupSections(sections);
+  const partial = selected.length < backupSections.length;
+  const content = partial ? Object.fromEntries(selected.map(section => [section, section === 'team' ? scheduleData(data) : data[section]])) : data;
+  const file=encodeBackup(content,password,partial?selected:null);
+  const name='banxu-'+file.createdAt.replace(/[:.]/g,'-')+'-'+crypto.randomBytes(4).toString('hex')+'.json';
   fs.writeFileSync(path.join(dir,name),JSON.stringify(file),{flag:'wx',mode:0o600});return name;
 }
 function snapshotPath(root,name){if(typeof name!=='string'||!backupName.test(name))throw new Error('无效备份文件名');return path.join(root,'snapshots',name);}
-function listSnapshots(root){const dir=path.join(root,'snapshots');if(!fs.existsSync(dir))return [];return fs.readdirSync(dir).filter(n=>backupName.test(n)).sort().reverse().flatMap(name=>{try{const p=snapshotPath(root,name),file=JSON.parse(fs.readFileSync(p,'utf8'));return [{name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(p).size}];}catch{return [];}});}
-module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,createSnapshot,snapshotPath,listSnapshots};
+function listSnapshots(root, requestedPage) {
+  const dir = path.join(root,'snapshots');
+  const timestamp = name => name.replace(/^banxu-/,'');
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => backupName.test(name))
+    .sort((a,b) => timestamp(b).localeCompare(timestamp(a))) : [];
+  const page = Math.max(1, Math.min(requestedPage || 1, Math.ceil(names.length / backupPageSize)));
+  const start = (page - 1) * backupPageSize;
+  const files = names.slice(start, start + backupPageSize).map(name => {
+    try {
+      const filePath = snapshotPath(root,name);
+      const file = JSON.parse(fs.readFileSync(filePath,'utf8'));
+      return {name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(filePath).size,sections:backupFileSections(file)};
+    } catch { return {name, damaged:true}; }
+  });
+  return {files,page,pageSize:backupPageSize,total:names.length};
+}
+module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots};

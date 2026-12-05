@@ -5,7 +5,6 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       TRUST_PROXY: "1"
-      AUTO_BACKUP: "1"
     ports:
       - "127.0.0.1:${BANXU_PORT:-3000}:3000"
     volumes:

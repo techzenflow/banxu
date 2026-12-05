@@ -4,18 +4,18 @@
 
 ## GitHub Actions 发布镜像
 
-[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送到 `main` 时发布 `latest`，推送包含此工作流的 `vX.Y.Z` 标签时发布对应版本，两种情况都会发布 `sha-<完整提交 SHA>`。拉取请求只执行测试和构建。
+[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签会发布同名镜像标签，例如 `techzenflow/banxu:v1.21.0`。部署时使用明确的版本标签。
 
 在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
 
 - `DOCKERHUB_USERNAME` 填写 Docker Hub 用户名，可存入 **Variables** 或 **Secrets**。两处都设置时优先使用 **Variables**。
 - **Secrets** 中的 `DOCKERHUB_TOKEN`，填写有读写权限的 Docker Hub 访问令牌。令牌只存放在 GitHub Actions Secret 中。
 
-配置完成后，可在 **Actions → Build and publish Docker image → Run workflow** 中选择 `main` 发布首个镜像。缺少发布凭据时，工作流仍运行测试和构建，并在日志中提示跳过发布。
+版本镜像推送成功后，工作流会用 [Docker Hub 首页文档](dockerhub.md) 更新仓库简介。若原推送令牌没有编辑仓库介绍的权限，可在 Docker Hub 网页更新，或为工作流配置有此权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
 
 镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
 
-已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。应用在容器内以 `root` 用户运行，文件所在目录会挂载为数据目录。在常规 rootful Docker 上可以使用 root 所有的部署目录。
+已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。应用在容器内以 `root` 用户运行，文件所在目录会挂载为数据目录。在常规 rootful Docker 上可以使用 root 所有的部署目录。已有服务器升级时在原目录备份，然后更新原 Compose 文件的 `image` 版本并重启。
 
 ```bash
 docker compose -f compose.dockerhub.yaml up -d --pull always
@@ -24,7 +24,7 @@ docker compose -f compose.dockerhub.yaml logs banxu
 
 首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次启动的日志中，请妥善保管日志并在登录后修改密码。
 
-## Docker Compose（推荐）
+## 从源码构建（开发环境）
 
 安装 Docker Engine 和 Compose 插件（[官方文档](https://docs.docker.com/engine/install/)，按服务器系统选择），上传项目目录至 `/opt/banxu`，不要把真实 `data/` 或 `.env` 提交到 Git。
 
@@ -56,7 +56,7 @@ server {
     ssl_certificate /etc/letsencrypt/live/schedule.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/schedule.example.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
-    client_max_body_size 2m;
+    client_max_body_size 32m;
     location / {
         proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
@@ -148,9 +148,13 @@ docker compose up -d
 
 迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
 
-生产模式默认启用每日备份，本地模式默认关闭；系统所有者可在「系统设置 → 数据备份」切换，设置保存在 `backup-settings.json`。启动及每小时按 UTC 日期检查，当日已有未加密快照则不重复生成。网页快照位于数据目录 `snapshots/`，包含完整排班数据库（不含可重新同步的节假日缓存），支持可选密码加密、下载及恢复。自动快照不加密。网页恢复需要当前登录密码及确认，恢复前创建加密安全快照，成功后所有会话失效。历史不会自动删除，应定期复制到受保护存储并检查空间。
+系统所有者可在「系统设置 → 管理备份」创建手动快照，快照保存在数据目录 `snapshots/`，新文件以 `banxu-` 开头。历史备份按页查看，旧快照可继续下载和恢复。快照支持密码加密。
 
-命令行手动备份（独立于网页快照，保存至 `backups/<UTC时间>/`，包含 `.complete` 标记才表示完成）：
+创建备份时选择登录账号、默认团队日历或附加日历。团队日历包含人员、班次、排班、日期备注、换班及智能排班规则。附加日历包含个人日历和额外团队日历、归属和共享关系。迁移到另一台服务器时，可同时备份账号和附加日历以保留这些关系。单独恢复账号或附加日历时，系统会核对依赖账号，校验失败时保留现有数据。
+
+恢复只覆盖备份包含的范围，需要当前登录密码和覆盖确认。恢复前自动保存加密的全库安全备份，恢复成功后所有会话失效。日常备份由系统所有者发起。节假日缓存和审计日志不属于网页快照。
+
+命令行手动备份（独立于网页快照，保存至 `backups/banxu-<UTC时间>/`，包含 `.complete` 标记才表示完成）：
 
 ```bash
 docker compose exec banxu node backup.js
@@ -158,12 +162,13 @@ docker compose exec banxu node backup.js
 sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 ```
 
-恢复时先停止服务、导出现有数据的副本，再选择已验证的历史快照，按上述迁移流程替换数据文件，之后启动并核对人员、日历及规则。不要直接使用编辑器修改运行中的 JSON。Docker 更新使用 `docker compose up -d --build` 并保留命名卷；不要删除数据卷。
+手动替换数据库文件时，先停止服务并导出当前数据副本，再按上述迁移流程替换数据文件，之后启动并核对人员、日历及规则。Docker 更新时保留原部署目录和数据挂载。
 
 ## 运维和限制
 
-- `docker compose logs -f banxu` 查看日志；生产模式记录 API 写操作的时间、路由、状态和操作者账号 ID，不记录请求正文、密码或 Cookie。日志应限制访问并定期归档。
+- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作、备份列表／创建／下载／恢复。原始输出可用 `docker compose logs -f banxu` 查看，同一批审计事件也按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`，包含时间、版本、请求 ID、经可信代理解析的源 IP、账号 ID、操作和结果。
+- 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
 - `/healthz` 是无敏感业务数据的进程健康检查；不代表智能排班求解一定可行。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。
 - SQLite 迁移和多进程/多副本并发属于后续独立升级，需要先验证全部排班数据无损迁移，目前不在此版本中强制切换。
-- 本地 Windows 运行方式保持不变。仅 `NODE_ENV=production` 启用生产安全策略及自动备份；无需为本地版本启用 HTTPS。
+- 本地 Windows 版可继续使用本机 HTTP。仅 `NODE_ENV=production` 启用生产安全策略。

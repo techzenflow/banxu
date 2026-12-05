@@ -2,9 +2,10 @@ const $=s=>document.querySelector(s), esc=(v='')=>String(v).replace(/[&<>"']/g,c
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`, from=s=>new Date(s+'T00:00:00'), today=key(new Date()), weekdays=['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
 let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, deleteHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='team', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
 let smartRestMode='single',smartMaxWorkDays='auto',smartOptimization='min-cross',smartModeMonth='',smartModeCalendar='';
-let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={};
+let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={},backupPage=1;
 const person=id=>data.people.find(x=>x.id===id)||{name:'未知人员',department:''}, shift=id=>data.shifts.find(x=>x.id===id)||{name:'未知班次',color:'gray'};
 const isAdmin=()=>data?.account?.role==='admin';
+const canManageBackups=()=>isAdmin()&&data.account.owner;
 const canEditCalendar=()=>data?.calendar?.canEdit??isAdmin();
 const roleName=role=>role==='admin'?'管理员':'普通用户';
 const time=s=>s.start?`${s.start}–${s.end}${s.end<s.start?'（次日）':''}`:'全天';
@@ -38,7 +39,7 @@ $('#logout').onclick=async()=>{try{await api('logout',{});}finally{showLogin();}
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
 $('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));
-function go(p){if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p))){toast('当前日历只有查看权限');return;}if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}page=p;document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===p));$('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置'}[p];render();}
+function go(p){if(p==='backups'&&!canManageBackups()){toast('仅系统所有者可管理备份');return;}if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p))){toast('当前日历只有查看权限');return;}if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}if(p==='backups'&&page!=='backups')backupPage=1;page=p;document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(p==='backups'?'settings':p)));$('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份'}[p];render();}
 function heading(title,desc,action=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;}
 function card(label,num,sub,icon,color){return `<div class="card"><div><div class="label">${label}</div><strong>${num}</strong><div class="sub">${sub}</div></div><div class="stat-icon ${color}">${icon}</div></div>`;}
 const matches=e=>(!personFilter||e.personId===personFilter)&&(!shiftFilter||e.shiftId===shiftFilter);
@@ -745,7 +746,7 @@ function settings(){
           <button class="secondary" id="manageCalendars">我的日历</button>
         </div>
       </section>
-      ${account.owner&&admin?'<section id="backupSettings" class="settings-panel settings-wide" aria-labelledby="settingsBackupTitle"></section>':''}
+      ${canManageBackups()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsBackupTitle"><div><h2 id="settingsBackupTitle">数据备份</h2><p>选择备份范围、查看历史记录或恢复备份。</p></div><button class="secondary" id="openBackups">管理备份 <span aria-hidden="true">›</span></button></section>':''}
       ${editable?`<section class="settings-panel settings-wide settings-danger" aria-labelledby="settingsClearTitle">
         <div class="settings-split">
           <div><h2 id="settingsClearTitle">清除排班</h2><p>仅影响「${esc(calendarName)}」。清除前可查看范围并确认，完成后无法直接撤销。</p></div>
@@ -764,43 +765,140 @@ function settings(){
     $('#clear').onclick=()=>clearMonthDialog();
     $('#clearAllCalendar').onclick=()=>clearCalendarDialog();
   }
-  if(account.owner&&admin)backupPanel();
+  if(canManageBackups())$('#openBackups').onclick=()=>go('backups');
 }
 function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,shift(e.shiftId).name,shift(e.shiftId).start,shift(e.shiftId).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
-function restoreBackupDialog(name=null){modal('恢复系统备份',`<p class="hint">恢复将覆盖所有账号、日历和排班数据，并退出所有登录。恢复前会保存一份加密的安全备份。</p>${name?'':'<label>备份文件<input type="file" name="file" accept=".json,application/json" required></label>'}<label>备份密码（未加密则留空）<input type="password" name="password" maxlength="200" autocomplete="off"></label><label>当前登录密码<input type="password" name="currentPassword" required autocomplete="current-password"></label><label><input type="checkbox" name="confirm" required> 确认覆盖全部系统数据</label>`,async b=>{let file;if(!name){try{file=JSON.parse(await b.file.text());}catch{throw new Error('无法读取备份文件');}}await api('backups/restore',{name,file,password:b.password,currentPassword:b.currentPassword,confirm:b.confirm==='on'},'team');showLogin();},null,'确认恢复');}
-async function backupPanel(){
-  const panel=$('#backupSettings');
-  panel.innerHTML=`<div class="settings-split">
-    <div><h2 id="settingsBackupTitle">数据备份</h2><p>备份包含所有账号、日历和排班。请妥善保管下载的文件。</p></div>
-    <div class="settings-actions"><button class="primary" id="createBackup">＋ 创建备份</button><button class="secondary" id="restoreFile">从文件恢复</button></div>
-  </div><div id="backupHistory"><p role="status">正在加载备份记录…</p></div>`;
-  $('#createBackup').onclick=()=>modal('创建备份',`<label>备份密码（可选）<input type="password" name="password" maxlength="200" autocomplete="new-password" placeholder="留空则不加密"></label><label>确认密码<input type="password" name="confirm" maxlength="200" autocomplete="new-password"></label><p class="hint">输入密码将使用 AES-256 加密；忘记密码将无法恢复。留空则生成可直接读取的备份。</p>`,async b=>{if(b.password!==b.confirm)throw new Error('两次输入的密码不一致');await api('backups/create',{password:b.password},'team');},null,'创建备份');
-  $('#restoreFile').onclick=()=>restoreBackupDialog();
-  const history=panel.querySelector('#backupHistory');
-  try{
-    const result=await api('backups',undefined,'team');
-    if(!panel.isConnected)return;
-    history.innerHTML=`<label class="settings-backup-toggle">
-      <span><strong>每日自动备份</strong><span>系统运行期间每天备份一次，文件不加密。</span></span>
-      <input type="checkbox" class="settings-switch" id="autoBackup" ${result.automatic?'checked':''}>
-    </label>
-    <div class="settings-history-heading"><h3>历史备份</h3><span>${result.files.length} 份</span></div>
-    ${result.files.length?`<ul class="settings-backup-list">${result.files.map(file=>{
-      const date=new Date(file.createdAt);
-      return `<li class="settings-backup-row"><div class="settings-backup-info">
-        <time datetime="${esc(file.createdAt)}">${esc(date.toLocaleString('zh-CN'))}</time>
-        <div class="settings-backup-meta"><span class="badge ${file.encrypted?'green':'gray'}">${file.encrypted?'已加密':'未加密'}</span><span>${Math.ceil(file.size/1024)} KB</span></div>
-      </div><div class="settings-actions"><a class="settings-download" href="/api/backups/download?name=${encodeURIComponent(file.name)}" download>下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div></li>`;
-    }).join('')}</ul>`:'<p class="settings-empty">暂无备份。创建后可在这里下载或恢复。</p>'}`;
-    history.querySelector('#autoBackup').onchange=async ({target})=>{
-      const enabled=target.checked;
-      target.disabled=true;
-      try{await api('backups/settings',{enabled},'team');if(panel.isConnected)render();toast('设置已保存');}
-      catch(error){target.checked=!enabled;toast(error.message);}
-      finally{target.disabled=false;}
-    };
-    history.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>restoreBackupDialog(button.dataset.restore));
-  }catch(error){if(panel.isConnected){history.setAttribute('role','status');history.textContent=error.message;}}
+const backupAreas = {
+  accounts: ['登录账号', '账号、角色及登录凭据'],
+  team: ['默认团队日历', '人员、班次、排班、备注及智能规则'],
+  calendars: ['附加日历', '个人和共享日历、成员权限及各自的排班']
+};
+const backupScopeText=sections=>sections.length===3?'全部系统数据':sections.map(section=>backupAreas[section][0]).join('、');
+
+function createBackupDialog(){
+  const options = Object.entries(backupAreas).map(([key,[label,description]]) =>
+    `<label class="backup-choice"><input type="checkbox" name="scope-${key}" data-backup-scope><span><strong>${label}</strong><small>${description}</small></span></label>`).join('');
+  modal('创建备份',`<div class="backup-form">
+    <fieldset class="backup-options"><legend>备份范围</legend>${options}</fieldset>
+    <p class="backup-form-note">迁移附加日历时，可以同时勾选登录账号以保留日历归属和共享权限。</p>
+    <label class="backup-choice"><input type="checkbox" id="backupEncrypt"><span><strong>使用密码加密</strong><small>恢复备份时需要输入此密码。</small></span></label>
+    <div id="backupPasswords" class="two-col" hidden>
+      <label>备份密码<input type="password" name="password" maxlength="200" autocomplete="new-password"></label>
+      <label>确认密码<input type="password" name="confirm" maxlength="200" autocomplete="new-password"></label>
+    </div>
+  </div>`,async fields=>{
+    const sections=Object.keys(backupAreas).filter(key=>fields['scope-'+key]==='on');
+    if(fields.password!==fields.confirm)throw new Error('两次输入的密码不一致');
+    await api('backups/create',{sections,password:fields.password??''},'team');
+    backupPage=1;
+  },null,'创建备份');
+  const optionsInputs=$('#modalBody').querySelectorAll('[data-backup-scope]');
+  const encryption=$('#backupEncrypt'),passwords=$('#backupPasswords'),submit=$('#modalForm [type=submit]');
+  function update(){
+    submit.disabled=![...optionsInputs].some(input=>input.checked);
+    passwords.hidden=!encryption.checked;
+    for(const input of passwords.querySelectorAll('input')){
+      input.required=encryption.checked;
+      input.disabled=!encryption.checked;
+    }
+  }
+  for(const input of optionsInputs)input.onchange=update;
+  encryption.onchange=update;update();
 }
-function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings}[page])();}
+
+function restoreBackupDialog(record=null){
+  let importedFile=null;
+  modal('恢复系统备份',`<div class="backup-form">
+    ${record?'':'<label>选择备份文件<input id="backupRestoreFile" type="file" accept=".json,application/json" required></label>'}
+    <div class="backup-restore-summary" id="backupRestoreScope" aria-live="polite"></div>
+    <label id="backupRestorePassword">备份密码<input type="password" name="password" maxlength="200" autocomplete="off"></label>
+    <label>当前登录密码<input type="password" name="currentPassword" required autocomplete="current-password"></label>
+    <label class="backup-choice backup-confirm"><input type="checkbox" name="confirm" required><span><strong>确认覆盖所列数据</strong><small>系统会先保存一份加密的安全备份，恢复后需重新登录。</small></span></label>
+  </div>`,async fields=>{
+    if(!record&&!importedFile)throw new Error('请先选择有效的班序备份文件');
+    await api('backups/restore',{name:record?.name,file:importedFile,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
+    showLogin();
+  },null,'确认恢复');
+  const scope=$('#backupRestoreScope'),password=$('#backupRestorePassword'),submit=$('#modalForm [type=submit]');
+  const input=$('#backupRestoreFile');
+  function update(file){
+    scope.textContent=file?'将覆盖：'+backupScopeText(file.sections):'选择文件后显示将被覆盖的数据。';
+    password.hidden=!file?.encrypted;
+    const passwordInput=password.querySelector('input');
+    passwordInput.required=!!file?.encrypted;
+    passwordInput.disabled=!file?.encrypted;
+    submit.disabled=!file;
+    submit.classList.remove('primary');
+    submit.classList.add('danger');
+  }
+  update(record);
+  if(input)input.onchange=async()=>{
+    const file=input.files[0];
+    importedFile=null;update(null);$('#modalError').textContent='';
+    if(!file)return;
+    try {
+      const parsed=JSON.parse(await file.text());
+      if(!scope.isConnected||input.files[0]!==file)return;
+      const sections=parsed?.version===1?Object.keys(backupAreas):parsed?.sections;
+      if(parsed?.format!=='banxu-schedule-backup'||![1,2].includes(parsed.version)||
+         typeof parsed.encrypted!=='boolean'||!Array.isArray(sections)||!sections.length||
+         new Set(sections).size!==sections.length||sections.some(key=>!Object.hasOwn(backupAreas,key)))throw new Error();
+      importedFile=parsed;update({sections,encrypted:parsed.encrypted});
+    } catch {
+      if(scope.isConnected&&input.files[0]===file)$('#modalError').textContent='无法读取有效的班序备份文件';
+    }
+  };
+}
+
+function backupSize(bytes){
+  return bytes>=1048576?(bytes/1048576).toLocaleString('zh-CN',{maximumFractionDigits:1})+' MB':Math.ceil(bytes/1024)+' KB';
+}
+
+async function loadBackupHistory(history){
+  history.innerHTML='<div class="backup-empty" role="status">正在加载备份…</div>';
+  try {
+    const result=await api('backups?page='+backupPage,undefined,'team');
+    if(!history.isConnected||!data)return;
+    backupPage=result.page;
+    const lastPage=Math.max(1,Math.ceil(result.total/result.pageSize));
+    const rows=result.files.map(file=>{
+      if(file.damaged)return `<li class="backup-row"><div class="backup-row-details"><strong>${esc(file.name)}</strong><small>文件无法读取</small></div><span class="badge gray">不可用</span></li>`;
+      const created=new Date(file.createdAt);
+      return `<li class="backup-row">
+        <div class="backup-row-details"><time datetime="${esc(file.createdAt)}">${esc(created.toLocaleString('zh-CN'))}</time><small>${esc(file.name)}</small></div>
+        <div class="backup-row-scope"><span>${esc(backupScopeText(file.sections))}</span><small>${backupSize(file.size)}</small></div>
+        <span class="badge ${file.encrypted?'green':'gray'}">${file.encrypted?'已加密':'未加密'}</span>
+        <div class="backup-row-actions"><a class="settings-download" href="/api/backups/download?name=${encodeURIComponent(file.name)}" download>下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
+      </li>`;
+    }).join('');
+    history.innerHTML=`<div class="backup-list-heading"><h2 id="backupHistoryTitle">历史备份</h2><span>${result.total} 份</span></div>
+      ${rows?`<ul class="backup-list">${rows}</ul>`:'<div class="backup-empty">还没有备份。创建后可在这里下载或恢复。</div>'}
+      ${lastPage>1?`<div class="backup-pages"><button class="secondary" id="backupPrev" ${backupPage===1?'disabled':''}>上一页</button><span aria-live="polite">第 ${backupPage} / ${lastPage} 页</span><button class="secondary" id="backupNext" ${backupPage===lastPage?'disabled':''}>下一页</button></div>`:''}`;
+    history.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>{
+      restoreBackupDialog(result.files.find(file=>file.name===button.dataset.restore));
+    });
+    if(lastPage>1){
+      history.querySelector('#backupPrev').onclick=()=>{backupPage--;loadBackupHistory(history);};
+      history.querySelector('#backupNext').onclick=()=>{backupPage++;loadBackupHistory(history);};
+    }
+  } catch (error) {
+    if(history.isConnected&&data){
+      history.innerHTML=`<div class="backup-empty" role="status"><p>${esc(error.message)}</p><button class="secondary">重试</button></div>`;
+      history.querySelector('button').onclick=()=>loadBackupHistory(history);
+    }
+  }
+}
+
+function backups(){
+  $('#content').innerHTML=`<div class="backup-screen">
+    <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
+    ${heading('数据备份','手动保存系统数据，或从已有备份恢复。','<div class="backup-actions"><button class="secondary" id="restoreFile">从文件恢复</button><button class="primary" id="createBackup">创建备份</button></div>')}
+    <section id="backupHistory" class="backup-history" aria-label="历史备份"></section>
+  </div>`;
+  $('#backToSettings').onclick=()=>go('settings');
+  $('#createBackup').onclick=createBackupDialog;
+  $('#restoreFile').onclick=()=>restoreBackupDialog();
+  loadBackupHistory($('#backupHistory'));
+}
+function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups}[page])();}
 api('data').then(showApp).catch(showLogin);
