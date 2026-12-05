@@ -31,7 +31,7 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw new Error(j.error||'请求失败');}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){closeMobileNavigation(false);hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
+function showLogin(){closeMobileNavigation(false);closeSystemNavigation();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view='month';calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go('calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
@@ -44,6 +44,36 @@ const mobileNavToggle=$('#mobileNavToggle');
 const mobileNavigation=$('#mobileNavigation');
 const sidebar=$('#app .sidebar');
 const mobileLayout=typeof window==='undefined'?null:window.matchMedia('(max-width:600px)');
+const desktopSettings=$('#desktopSettings');
+const systemNavigation=$('#systemNavigation');
+let systemNavigationOpen=false;
+
+function setSystemNavigation(open){
+  systemNavigationOpen=open;
+  desktopSettings.setAttribute('aria-expanded',String(open));
+}
+
+function closeSystemNavigation(returnFocus=false){
+  if(!systemNavigationOpen)return;
+  setSystemNavigation(false);
+  if(returnFocus)desktopSettings.focus();
+}
+
+if(typeof window!=='undefined'&&desktopSettings&&systemNavigation){
+  desktopSettings.onclick=()=>setSystemNavigation(!systemNavigationOpen);
+  document.addEventListener('pointerdown',event=>{
+    if(!desktopSettings.contains(event.target)&&!systemNavigation.contains(event.target))closeSystemNavigation();
+  });
+  document.addEventListener('focusin',event=>{
+    if(!desktopSettings.contains(event.target)&&!systemNavigation.contains(event.target))closeSystemNavigation();
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&systemNavigationOpen){
+      event.preventDefault();
+      closeSystemNavigation(true);
+    }
+  });
+}
 
 function closeMobileNavigation(returnFocus=true){
   if(!mobileNavigation?.open)return;
@@ -71,12 +101,14 @@ if(mobileNavToggle&&mobileNavigation&&sidebar){
     if(event.target===mobileNavigation)closeMobileNavigation();
   };
   mobileLayout?.addEventListener('change',event=>{
-    if(!event.matches)closeMobileNavigation(false);
+    if(event.matches)closeSystemNavigation();
+    else closeMobileNavigation(false);
   });
 }
 
 document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
   closeMobileNavigation();
+  closeSystemNavigation(true);
   go(button.dataset.page);
 });
 function go(p){
@@ -88,6 +120,7 @@ function go(p){
   if(p==='backups'&&page!=='backups')backupPage=1;
   if(p==='audit'&&page!=='audit'){auditDay='';auditCursors=[];}
   page=p;
+  desktopSettings?.classList.toggle('active',settingsPage||['holidays','accounts','settings'].includes(p));
   document.querySelectorAll('[data-page]').forEach(button=>{
     const current=button.dataset.page===(settingsPage?'settings':p);
     button.classList.toggle('active',current);
