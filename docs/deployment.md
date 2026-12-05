@@ -4,14 +4,14 @@
 
 ## GitHub Actions 发布镜像
 
-[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签时，会将同一份镜像同时发布为该版本标签和 `latest`。选择版本标签可以固定部署版本。使用 `latest` 的实例执行 `docker compose up -d --pull always` 即可拉取当前发布版本。
+[发布工作流](../.github/workflows/docker.yml)会在推送 `main` 或开拉取请求时并行运行应用测试和跨月排班回归。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签时，测试通过后构建 Linux AMD64 和 ARM64 镜像，并同时发布版本标签和 `latest`。选择版本标签可以固定部署版本。使用 `latest` 的实例执行 `docker compose up -d --pull always` 即可拉取当前发布版本。
 
 在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
 
 - `DOCKERHUB_USERNAME` 填写 Docker Hub 用户名，可存入 **Variables** 或 **Secrets**。两处都设置时优先使用 **Variables**。
 - **Secrets** 中的 `DOCKERHUB_TOKEN`，填写有读写权限的 Docker Hub 访问令牌。令牌只存放在 GitHub Actions Secret 中。
 
-版本镜像推送成功后，工作流会用 [Docker Hub 首页文档](dockerhub.md) 更新仓库简介。若原推送令牌没有编辑仓库介绍的权限，可在 Docker Hub 网页更新，或为工作流配置有此权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
+Docker Hub 首页只保留班序简介和 GitHub 项目链接。将 [Docker Hub 首页文档](dockerhub.md) 的修改推送到 `main` 后，[首页同步工作流](../.github/workflows/dockerhub-overview.yml)会单独更新首页，无需构建镜像。若镜像推送令牌没有编辑仓库介绍的权限，可为同步工作流配置具备该权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
 
 镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
 
