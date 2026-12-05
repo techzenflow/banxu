@@ -40,6 +40,10 @@ const generatedAdminPassword = settings.production && !databaseExists &&
 function initial() {
   const salt = crypto.randomBytes(16).toString('hex');
   const password = generatedAdminPassword ?? deployment.initialPassword(process.env,settings.production);
+  const account = {username:'admin',salt,password:hash(password,salt)};
+  const emptySchedule = {account,people:[],shifts:[],entries:[],notes:{},swaps:[]};
+  if (settings.production) return emptySchedule;
+
   const people = ['张晓雨','李明','王悦','陈晨','刘佳','赵宇'].map((name,i)=>({id:id(),name,department:i<3?'运营组':'服务组'}));
   const shifts = [{id:id(),name:'早班',start:'08:00',end:'16:00',color:'blue'},{id:id(),name:'中班',start:'12:00',end:'20:00',color:'green'},{id:id(),name:'晚班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}];
   const today = new Date(), entries = [];
@@ -48,7 +52,7 @@ function initial() {
     if(d%7===0) continue;
     for(let j=0;j<2;j++) entries.push({id:id(),date,personId:people[(d+j*2)%people.length].id,shiftId:shifts[(d+j)%3].id,note:d===today.getDate()&&j===0?'交接班时核对设备与值班记录':''});
   }
-  return {account:{username:'admin',salt,password:hash(password,salt)},people,shifts,entries,notes:{},swaps:[]};
+  return {...emptySchedule,people,shifts,entries};
 }
 let db = databaseExists ? JSON.parse(fs.readFileSync(dbPath,'utf8')) : initial();
 db.swaps ??= [];

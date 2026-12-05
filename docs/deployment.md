@@ -22,7 +22,7 @@ docker compose -f compose.dockerhub.yaml up -d --pull always
 docker compose -f compose.dockerhub.yaml logs banxu
 ```
 
-首次创建数据库时，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和密码。初始密码会保留在首次启动的日志中，请妥善保管日志并在登录后修改密码。
+首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次启动的日志中，请妥善保管日志并在登录后修改密码。
 
 ## Docker Compose（推荐）
 
