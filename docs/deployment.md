@@ -4,19 +4,21 @@
 
 ## 使用已发布的 Docker 镜像
 
-正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。新部署时，在专用目录下载发布用的 Compose 文件并启动。
+正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。新部署时，在专用目录将发布配置下载为 `docker-compose.yml` 并启动。
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml
-docker compose -f compose.dockerhub.yaml up -d --pull always
-docker compose -f compose.dockerhub.yaml logs banxu
+curl -fL https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml -o docker-compose.yml
+docker compose up -d --pull always
+docker compose logs banxu
 ```
 
-发布用的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 固定镜像版本，将 Compose 文件所在目录挂载到容器的 `/app/data`，以 `root` 运行容器，并将端口绑定到服务器的 `127.0.0.1:3000`。在原 Compose 文件所在目录备份后执行升级。固定版本的部署先修改 `image` 标签，使用 `latest` 的部署直接执行上面的启动命令。已有部署如使用 `docker-compose.yaml` 等其他文件名，命令中的 `-f` 要指定实际文件。
+发布配置固定镜像版本，将 Compose 文件所在目录挂载到容器的 `/app/data`，以 `root` 运行容器，并将端口绑定到服务器的 `127.0.0.1:3000`。升级时在原部署目录先备份数据。固定版本的部署先修改 `image` 标签，使用 `latest` 的部署直接执行上面的启动命令。
+
+已有部署可以沿用原文件名。目录中有多份配置，或使用了 `compose.dockerhub.yaml` 等自定义文件名时，在命令中用 `docker compose -f 文件名` 指定实际配置。
 
 首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次初始化的日志中，请妥善保管日志并在登录后修改密码。
 
-源码用的 [compose.yaml](../compose.yaml) 通过 `build: .` 构建，并使用 `banxu-data` 命名卷。该文件会读取 `.env` 中的 `BANXU_PORT` 和 `ADMIN_PASSWORD`。发布用的 `compose.dockerhub.yaml` 使用固定的端口映射和首次随机密码设置，调整端口时直接修改该文件的宿主机映射，同时修改 Nginx 的上游端口。切换两份文件时，按下方的数据迁移说明迁移原有数据。
+源码用的 [compose.yaml](../compose.yaml) 通过 `build: .` 构建，使用 `banxu-data` 命名卷，并读取 `.env` 中的 `BANXU_PORT` 和 `ADMIN_PASSWORD`。调整发布部署的端口时，修改部署目录里 `docker-compose.yml` 的宿主机端口映射，同时修改 Nginx 上游端口。从源码部署切换到发布镜像前，按下方说明迁移原有数据。
 
 ## GitHub Actions 发布镜像
 
@@ -128,11 +130,11 @@ journalctl -u banxu -n 50
 Docker 迁移：在服务器预备目录 `./migration/` 中放置上述文件，先停止服务；执行以下命令，仅在确认目标是正确实例、已备份现有数据并决定覆盖时操作。
 
 ```bash
-docker compose -f compose.dockerhub.yaml stop banxu
-docker compose -f compose.dockerhub.yaml run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/schedule.json /app/data/schedule.json && chmod 600 /app/data/schedule.json'
+docker compose stop banxu
+docker compose run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/schedule.json /app/data/schedule.json && chmod 600 /app/data/schedule.json'
 # 存在节假日缓存时再运行以下命令
-docker compose -f compose.dockerhub.yaml run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/holiday-cache.json /app/data/holiday-cache.json && chmod 600 /app/data/holiday-cache.json'
-docker compose -f compose.dockerhub.yaml up -d
+docker compose run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/holiday-cache.json /app/data/holiday-cache.json && chmod 600 /app/data/holiday-cache.json'
+docker compose up -d
 ```
 
 迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
@@ -148,7 +150,7 @@ docker compose -f compose.dockerhub.yaml up -d
 命令行手动备份（独立于网页快照，保存至 `backups/banxu-<UTC时间>/`，包含 `.complete` 标记才表示完成）：
 
 ```bash
-docker compose -f compose.dockerhub.yaml exec banxu node backup.js
+docker compose exec banxu node backup.js
 # 裸机部署替代命令：
 sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 ```
@@ -157,7 +159,7 @@ sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 
 ## 运维和限制
 
-- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose -f compose.dockerhub.yaml logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
+- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
 - 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
 - `/healthz` 返回服务状态和后台版本。登录页和工作台页脚也显示后台版本。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。

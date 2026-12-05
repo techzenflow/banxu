@@ -4,7 +4,7 @@
 
 ## Docker 服务器部署
 
-正式镜像为 `techzenflow/banxu`，由 GitHub Actions 构建并发布，支持 Linux AMD64 和 ARM64。按[服务器部署指南](docs/deployment.md#使用已发布的-docker-镜像)下载 Compose 文件并启动。首次初始化会创建空排班库，并在启动日志中输出 `admin` 账号的随机初始密码。之后沿用已保存的账号和密码。
+正式镜像为 `techzenflow/banxu`，由 GitHub Actions 构建并发布，支持 Linux AMD64 和 ARM64。按[服务器部署指南](docs/deployment.md#使用已发布的-docker-镜像)，在专用部署目录将配置保存为 `docker-compose.yml` 后启动。首次初始化会创建空排班库，并在启动日志中输出 `admin` 账号的随机初始密码。之后沿用已保存的账号和密码。
 
 ## Windows 本地运行
 
