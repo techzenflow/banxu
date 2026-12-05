@@ -80,6 +80,13 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.match(plainBackup.body.name,/^banxu-/);
     const snapshots=await request('backups');assert.equal(snapshots.status,200);assert.deepEqual(snapshots.body.files.map(f=>f.encrypted).sort(),[false,true]);
     const downloaded=await fetch(`http://127.0.0.1:${port}/api/backups/download?name=${encryptedBackup.body.name}`,{headers:{Cookie:cookie}});assert.equal(downloaded.status,200);assert.equal((await downloaded.json()).encrypted,true);
+    assert.equal(downloaded.headers.get('content-disposition'),`attachment; filename="${encryptedBackup.body.name}"`);
+    const legacyFilename=plainBackup.body.name.replace(/^banxu-/,'');
+    fs.copyFileSync(path.join(dir,'snapshots',plainBackup.body.name),path.join(dir,'snapshots',legacyFilename));
+    const legacyDownload=await fetch(`http://127.0.0.1:${port}/api/backups/download?name=${legacyFilename}`,{headers:{Cookie:cookie}});
+    assert.equal(legacyDownload.status,200);
+    assert.equal(legacyDownload.headers.get('content-disposition'),`attachment; filename="banxu-${legacyFilename}"`);
+    await legacyDownload.arrayBuffer();
     const beforeRestore=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
     const invalidFile={format:'banxu-schedule-backup',version:1,encrypted:false,data:{people:[null]}};
     assert.equal((await request('backups/restore',{file:invalidFile,currentPassword:'TestPassword123',confirm:true})).status,400);
@@ -153,6 +160,29 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.match(legacyBackupHistory.innerHTML,/全部系统数据/);
     assert.match(legacyBackupHistory.innerHTML,/1 份/);
     assert.match(legacyBackupHistory.innerHTML,/data-restore/);
+    assert.match(legacyBackupHistory.innerHTML,/download="banxu-2026-12-04T10-27-08-712Z-7e825602\.json"/);
+    const namesDownloaded=[];
+    const fakeDownloadBody={};
+    context.URL={createObjectURL(body){assert.equal(body,fakeDownloadBody);return 'blob:test-backup';},revokeObjectURL(){}};
+    context.setTimeout=callback=>callback();
+    context.document.body={append(){}};
+    context.document.createElement=tag=>{
+      assert.equal(tag,'a');
+      return {click(){namesDownloaded.push(this.download);},remove(){}};
+    };
+    context.fetch=async url=>{
+      assert.match(url,/^\/api\/backups\/download\?name=/);
+      return {ok:true,headers:new Headers({'content-disposition':`attachment; filename="${legacyFilename}"`}),blob:async()=>fakeDownloadBody};
+    };
+    context.legacyFilename=legacyFilename;
+    await vm.runInContext("downloadBackup(legacyFilename)",context);
+    await vm.runInContext("downloadBackup('banxu-'+legacyFilename)",context);
+    assert.deepEqual(namesDownloaded,[plainBackup.body.name,plainBackup.body.name]);
+    context.fetch=oldFetch;
+    delete context.URL;
+    delete context.setTimeout;
+    delete context.document.body;
+    delete context.document.createElement;
     const versionLabels=[{textContent:'后台版本未报告'},{textContent:'后台版本未报告'}];
     const defaultQuery=context.document.querySelectorAll;
     context.document.querySelectorAll=selector=>selector==='[data-app-version]'?versionLabels:defaultQuery(selector);

@@ -799,6 +799,27 @@ function backupScopeText(sections){
   return sections.length===Object.keys(backupAreas).length?'全部系统数据':sections.map(section=>backupAreas[section][0]).join('、');
 }
 const backupDownloadUrl=name=>'/api/backups/download?name='+encodeURIComponent(name);
+const backupDownloadName=name=>name.startsWith('banxu-')?name:'banxu-'+name;
+
+async function downloadBackup(name){
+  const response=await fetch(backupDownloadUrl(name),{cache:'no-store'});
+  if(!response.ok){
+    if(response.status===401)showLogin();
+    const error=await response.json().catch(()=>null);
+    throw new Error(error?.error||'无法下载备份');
+  }
+  const fileUrl=URL.createObjectURL(await response.blob());
+  const link=document.createElement('a');
+  link.href=fileUrl;
+  link.download=backupDownloadName(name);
+  try{
+    document.body.append(link);
+    link.click();
+  }finally{
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(fileUrl),1000);
+  }
+}
 
 function createBackupDialog(){
   const options = Object.entries(backupAreas).map(([key,[label,description]]) =>
@@ -816,13 +837,8 @@ function createBackupDialog(){
     if(fields.password!==fields.confirm)throw new Error('两次输入的密码不一致');
     const {name}=await api('backups/create',{sections,password:fields.password??''},'team');
     if(typeof name!=='string'||!name)throw new Error('服务器未返回备份文件名');
-    const link=document.createElement('a');
-    link.href=backupDownloadUrl(name);
-    link.download=name;
-    document.body.append(link);
-    link.click();
-    link.remove();
     backupPage=1;
+    downloadBackup(name).catch(()=>toast('备份已保存，可在历史备份中重试下载'));
   },null,'创建备份');
   const optionsInputs=$('#modalBody').querySelectorAll('[data-backup-scope]');
   const encryption=$('#backupEncrypt'),passwords=$('#backupPasswords'),submit=$('#modalForm [type=submit]');
@@ -917,7 +933,7 @@ async function loadBackupHistory(history){
         <div class="backup-row-details"><time datetime="${esc(file.createdAt)}">${esc(created.toLocaleString('zh-CN'))}</time><small>${esc(file.name)}</small></div>
         <div class="backup-row-scope"><span>${esc(backupScopeText(file.sections))}</span><small>${backupSize(file.size)}</small></div>
         <span class="badge ${file.encrypted?'green':'gray'}">${file.encrypted?'已加密':'未加密'}</span>
-        <div class="backup-row-actions"><a class="settings-download" href="${backupDownloadUrl(file.name)}" download>下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
+        <div class="backup-row-actions"><a class="settings-download" href="${backupDownloadUrl(file.name)}" download="${esc(backupDownloadName(file.name))}" data-download-backup="${esc(file.name)}">下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
       </li>`;
     }).join('');
     history.innerHTML=`<div class="backup-list-heading"><h2 id="backupHistoryTitle">历史备份</h2><span>${total} 份</span></div>
@@ -925,6 +941,10 @@ async function loadBackupHistory(history){
       ${lastPage>1?`<div class="backup-pages"><button class="secondary" id="backupPrev" ${backupPage===1?'disabled':''}>上一页</button><span aria-live="polite">第 ${backupPage} / ${lastPage} 页</span><button class="secondary" id="backupNext" ${backupPage===lastPage?'disabled':''}>下一页</button></div>`:''}`;
     history.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>{
       restoreBackupDialog(result.files.find(file=>file.name===button.dataset.restore));
+    });
+    history.querySelectorAll('[data-download-backup]').forEach(link=>link.onclick=event=>{
+      event.preventDefault();
+      downloadBackup(link.dataset.downloadBackup).catch(error=>toast(error.message));
     });
     if(lastPage>1){
       history.querySelector('#backupPrev').onclick=()=>{backupPage--;loadBackupHistory(history);};
