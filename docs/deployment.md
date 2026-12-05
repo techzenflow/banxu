@@ -1,46 +1,35 @@
 # 班序服务器部署指南
 
-适用于 v1.18.0 及以上。建议 Debian / Ubuntu、受维护的 Node.js LTS、HTTPS 反向代理。应用只运行一个实例，JSON 数据目录不得由多个进程同时写入。
+建议在 Debian 或 Ubuntu 上使用 Docker Compose 和 HTTPS 反向代理。应用只运行一个实例，JSON 数据目录必须由单个进程写入。直接运行源码时建议使用 Node.js 24 LTS，与正式 Docker 镜像和 GitHub Actions 一致。
 
-## GitHub Actions 发布镜像
+## 使用已发布的 Docker 镜像
 
-[发布工作流](../.github/workflows/docker.yml)会在推送 `main` 或开拉取请求时并行运行应用测试和跨月排班回归。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签时，测试通过后构建 Linux AMD64 和 ARM64 镜像，并同时发布版本标签和 `latest`。选择版本标签可以固定部署版本。使用 `latest` 的实例执行 `docker compose up -d --pull always` 即可拉取当前发布版本。
-
-在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
-
-- `DOCKERHUB_USERNAME` 填写 Docker Hub 用户名，可存入 **Variables** 或 **Secrets**。两处都设置时优先使用 **Variables**。
-- **Secrets** 中的 `DOCKERHUB_TOKEN`，填写有读写权限的 Docker Hub 访问令牌。令牌只存放在 GitHub Actions Secret 中。
-
-Docker Hub 首页只保留班序简介和 GitHub 项目链接。将 [Docker Hub 首页文档](dockerhub.md) 的修改推送到 `main` 后，[首页同步工作流](../.github/workflows/dockerhub-overview.yml)会单独更新首页，无需构建镜像。若镜像推送令牌没有编辑仓库介绍的权限，可为同步工作流配置具备该权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
-
-镜像名称为 `<Docker Hub 用户名>/banxu`。部署私有镜像的服务器需先登录 Docker Hub。镜像只包含应用及运行环境，排班数据通过服务器的数据卷持久化。
-
-已发布镜像可用仓库中的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 直接启动。应用在容器内以 `root` 用户运行，文件所在目录会挂载为数据目录。在常规 rootful Docker 上可以使用 root 所有的部署目录。已有服务器升级时在原目录备份，然后更新原 Compose 文件的 `image` 版本并重启。
+正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。新部署时，在专用目录下载发布用的 Compose 文件并启动。
 
 ```bash
+curl -fLO https://raw.githubusercontent.com/techzenflow/banxu/main/compose.dockerhub.yaml
 docker compose -f compose.dockerhub.yaml up -d --pull always
 docker compose -f compose.dockerhub.yaml logs banxu
 ```
 
-首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次启动的日志中，请妥善保管日志并在登录后修改密码。
+发布用的 [compose.dockerhub.yaml](../compose.dockerhub.yaml) 固定镜像版本，将 Compose 文件所在目录挂载到容器的 `/app/data`，以 `root` 运行容器，并将端口绑定到服务器的 `127.0.0.1:3000`。在原 Compose 文件所在目录备份后执行升级。固定版本的部署先修改 `image` 标签，使用 `latest` 的部署直接执行上面的启动命令。已有部署如使用 `docker-compose.yaml` 等其他文件名，命令中的 `-f` 要指定实际文件。
 
-## 从源码构建（开发环境）
+首次创建数据库时，排班库为空，日志会输出账号 `admin` 的随机初始密码。之后沿用数据库里的账号和排班数据。初始密码会保留在首次初始化的日志中，请妥善保管日志并在登录后修改密码。
 
-安装 Docker Engine 和 Compose 插件（[官方文档](https://docs.docker.com/engine/install/)，按服务器系统选择），上传项目目录至 `/opt/banxu`，不要把真实 `data/` 或 `.env` 提交到 Git。
+源码用的 [compose.yaml](../compose.yaml) 通过 `build: .` 构建，并使用 `banxu-data` 命名卷。该文件会读取 `.env` 中的 `BANXU_PORT` 和 `ADMIN_PASSWORD`。发布用的 `compose.dockerhub.yaml` 使用固定的端口映射和首次随机密码设置，调整端口时直接修改该文件的宿主机映射，同时修改 Nginx 的上游端口。切换两份文件时，按下方的数据迁移说明迁移原有数据。
 
-```bash
-cd /opt/banxu
-cp .env.example .env
-chmod 600 .env
-nano .env
-docker compose up -d --build
-docker compose ps
-curl -f http://127.0.0.1:3000/healthz
-```
+## GitHub Actions 发布镜像
 
-可在 `.env` 中通过 `ADMIN_PASSWORD` 指定独立的 12–200 字符管理员初始密码。留空时，应用在首次创建数据库时生成随机密码并写入启动日志，可用 `docker compose logs banxu` 查看。已创建账号的密码由数据库保存。`BANXU_PORT` 可修改宿主机端口，容器内仍为3000。Compose 将端口映射到宿主机回环地址，浏览器远程访问使用 HTTPS 反向代理。
+[发布工作流](../.github/workflows/docker.yml)会在推送 `main` 或开拉取请求时并行运行应用测试和跨月排班回归。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签时，测试通过后构建镜像，并同时发布版本标签和 `latest`。
 
-### Nginx HTTPS
+需要发布到自己的 Docker Hub 仓库时，先建立 `banxu` 仓库，再到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 配置以下两项。
+
+- `DOCKERHUB_USERNAME` 填写 Docker Hub 用户名，可存入 **Variables** 或 **Secrets**。两处都设置时优先使用 **Variables**。
+- **Secrets** 中的 `DOCKERHUB_TOKEN` 填写有读写权限的 Docker Hub 访问令牌。
+
+Docker Hub 首页只保留班序简介和 GitHub 项目链接。将 [Docker Hub 首页文档](dockerhub.md) 的修改推送到 `main` 后，[首页同步工作流](../.github/workflows/dockerhub-overview.yml)会单独更新首页，无需构建镜像。若镜像推送令牌没有编辑仓库介绍的权限，可为同步工作流配置具备该权限的 `DOCKERHUB_DESCRIPTION_TOKEN`。
+
+## Nginx HTTPS
 
 将域名解析到服务器，先申请可信 TLS 证书。以下域名、端口及证书路径须替换成实际值。可在 `/etc/nginx/sites-available/banxu` 建立配置并启用。
 
@@ -86,7 +75,7 @@ sudo nano /etc/banxu/banxu.env
 sudo chmod 600 /etc/banxu/banxu.env
 ```
 
-环境文件可留空，首次启动生成的随机密码可用 `journalctl -u banxu` 查看。也可通过 `ADMIN_PASSWORD` 指定初始密码，例如：
+环境文件可留空，首次启动生成的随机密码可用 `journalctl -u banxu` 查看。也可通过 `ADMIN_PASSWORD` 为生产环境首次初始化指定 12–200 字符的独立密码。例如下方的占位值需替换为实际密码。
 
 ```dotenv
 ADMIN_PASSWORD=replace-with-your-own-strong-password
@@ -134,23 +123,23 @@ journalctl -u banxu -n 50
 
 ## 数据迁移与恢复
 
-从 Windows 迁移前停止原服务，完整备份 `data` 目录。最重要的数据是 `schedule.json`，可选的 `holiday-cache.json` 是节假日缓存。迁移后账号、原密码、权限及全部日历会保留，需重新登录。
+迁移前停止原服务，备份原数据目录或卷。通过 `schedule.json` 迁移账号、原密码、权限和全部日历，迁移后需重新登录。需要保留节假日缓存时一并复制 `holiday-cache.json`。备份文件、保留设置和审计日志分别存于 `snapshots/`、`backup-settings.json` 和 `audit/`，可按需另行归档。运行锁文件 `server.lock` 和 `server.lock.recovery` 无需迁移。
 
 Docker 迁移：在服务器预备目录 `./migration/` 中放置上述文件，先停止服务；执行以下命令，仅在确认目标是正确实例、已备份现有数据并决定覆盖时操作。
 
 ```bash
-docker compose stop banxu
-docker compose run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/schedule.json /app/data/schedule.json && chmod 600 /app/data/schedule.json'
-# 如确实存在节假日缓存，再复制该文件：
-docker compose run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/holiday-cache.json /app/data/holiday-cache.json && chmod 600 /app/data/holiday-cache.json'
-docker compose up -d
+docker compose -f compose.dockerhub.yaml stop banxu
+docker compose -f compose.dockerhub.yaml run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/schedule.json /app/data/schedule.json && chmod 600 /app/data/schedule.json'
+# 存在节假日缓存时再运行以下命令
+docker compose -f compose.dockerhub.yaml run --rm --no-deps -T -v "$PWD/migration:/migration:ro" banxu sh -c 'cp /migration/holiday-cache.json /app/data/holiday-cache.json && chmod 600 /app/data/holiday-cache.json'
+docker compose -f compose.dockerhub.yaml up -d
 ```
 
 迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
 
-系统所有者可在「系统设置 → 管理备份」创建手动快照，成功后浏览器自动下载，服务器副本保存在数据目录 `snapshots/`。新文件以 `banxu-` 开头，快照支持密码加密。历史备份按页查看。
+系统所有者可在「系统设置 → 管理备份」创建手动快照，成功后浏览器自动下载，服务器副本保存在数据目录 `snapshots/`。历史备份按页查看，下载新旧备份时文件名都会带 `banxu-` 前缀。快照支持密码加密。
 
-网页快照及恢复前的安全副本默认在服务器保留 7 天。保留设置支持 0–3650 天，填 0 可长期保留。服务启动后每小时核对文件创建时间并清理超期备份，旧版服务器快照也按此规则保留。已下载的文件和命令行手动备份独立保存。
+网页快照及恢复前的安全副本默认在服务器保留 7 天。保留设置支持 0–3650 天，填 0 可长期保留。服务每小时按快照文件名中的时间戳清理超期文件，旧版快照使用相同规则。已下载的文件和命令行手动备份独立保存。
 
 创建备份时选择登录账号、默认团队日历或附加日历。团队日历包含人员、班次、排班、日期备注、换班及智能排班规则。附加日历包含个人日历和额外团队日历、归属和共享关系。迁移到另一台服务器时，可同时备份账号和附加日历以保留这些关系。单独恢复账号或附加日历时，系统会核对依赖账号，校验失败时保留现有数据。
 
@@ -159,7 +148,7 @@ docker compose up -d
 命令行手动备份（独立于网页快照，保存至 `backups/banxu-<UTC时间>/`，包含 `.complete` 标记才表示完成）：
 
 ```bash
-docker compose exec banxu node backup.js
+docker compose -f compose.dockerhub.yaml exec banxu node backup.js
 # 裸机部署替代命令：
 sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 ```
@@ -168,7 +157,7 @@ sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 
 ## 运维和限制
 
-- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
+- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose -f compose.dockerhub.yaml logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
 - 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
 - `/healthz` 返回服务状态和后台版本。登录页和工作台页脚也显示后台版本。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。
