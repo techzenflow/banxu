@@ -6,7 +6,8 @@ const {buildSmartPlan}=require('./smart-schedule');
 const {buildScheduleReport}=require('./schedule-report');
 const {HolidayStore,validYear}=require('./china-holidays');
 const deployment=require('./deployment');
-const {requestAudit}=require('./audit');
+const {requestAudit,readAuditPage}=require('./audit');
+const {version}=require('./package.json');
 const {scheduleData}=deployment;
 const settings=deployment.config();
 if(settings.production)process.umask(0o077);
@@ -71,6 +72,16 @@ if(!Array.isArray(db.accounts)){
   const legacy=db.account;db.accounts=[{id:id(),username:legacy.username,name:'系统管理员',salt:legacy.salt,password:legacy.password,role:'admin',active:true,owner:true,createdAt:new Date().toISOString(),lastLoginAt:null}];delete db.account;save();
 }else if(!fs.existsSync(dbPath))save();
 if (generatedAdminPassword) console.log(`首次初始化成功，管理员 admin 的初始密码：${generatedAdminPassword}`);
+let backupRetentionDays = 0;
+try { backupRetentionDays = deployment.readBackupRetention(root); }
+catch { console.warn('无法读取备份保留设置，已暂停清理历史备份。'); }
+
+function clearExpiredBackups(){
+  try {
+    const removed = deployment.expireSnapshots(root,backupRetentionDays);
+    if(removed) auditRequests?.snapshotExpiry(removed,backupRetentionDays);
+  } catch { console.warn('清理过期备份失败。'); }
+}
 const sessions = new Map();
 const attempts = new Map();
 setInterval(()=>{const now=Date.now();for(const [key,a] of attempts)if(now-a.time>600000)attempts.delete(key);for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);},60000).unref();
@@ -113,7 +124,13 @@ const server=http.createServer(async(req,res)=>{
   const audit = auditRequests?.(req,res,p,ip) ?? {};
   try{
     if(p==='/healthz'&&req.method==='GET')return json(res,200,{ok:true});
-    if(!p.startsWith('/api/')){const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};const file=files[p];if(!file){res.writeHead(404);return res.end('Not found');}res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'public',file)));}
+    if(!p.startsWith('/api/')){
+      const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'}, file=files[p];
+      if(!file){res.writeHead(404);return res.end('Not found');}
+      const content=fs.readFileSync(path.join(__dirname,'public',file),'utf8');
+      res.writeHead(200,{'Cache-Control':'no-cache','Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});
+      return res.end(file==='index.html'?content.replaceAll('__APP_VERSION__',version):content);
+    }
     if(req.method!=='GET'&&req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`&&req.headers.origin!==`https://${req.headers.host}`)return json(res,403,{error:'请求来源不受信任'});
     if(p==='/api/login'&&req.method==='POST'){
       const b=await read(req), a=attempts.get(ip)||{count:0,time:Date.now()};if(Date.now()-a.time>600000){a.count=0;a.time=Date.now();}if(a.count>=10)return json(res,429,{error:'尝试次数过多，请十分钟后再试'});
@@ -124,12 +141,20 @@ const server=http.createServer(async(req,res)=>{
     }
     const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});audit.account=account;
     if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});}
+    if(p==='/api/audit'){
+      if(account.role!=='admin'||!account.owner)return json(res,403,{error:'仅系统所有者可查看审计日志'});
+      if(req.method!=='GET')return json(res,405,{error:'请求方式不正确'});
+      const rawCursor=url.searchParams.get('before');
+      const result=readAuditPage(root,{day:url.searchParams.get('day'),before:rawCursor===null?undefined:Number(rawCursor)});
+      const accounts=new Map(db.accounts.map(item=>[item.id,item.username]));
+      return json(res,200,{...result,enabled:settings.audit,events:result.events.map(event=>({...event,username:accounts.get(event.accountId)??null}))});
+    }
     if(p.startsWith('/api/backups')){
       if(account.role!=='admin'||!account.owner)return json(res,403,{error:'仅系统所有者可管理系统备份'});
       if(p==='/api/backups'&&req.method==='GET'){
         const page = Number(url.searchParams.get('page') ?? 1);
         if (!Number.isSafeInteger(page) || page < 1) return json(res,400,{error:'备份页码无效'});
-        return json(res,200,deployment.listSnapshots(root,page));
+        return json(res,200,{...deployment.listSnapshots(root,page),retentionDays:backupRetentionDays});
       }
       if(p==='/api/backups/download'&&req.method==='GET'){
         const name=url.searchParams.get('name'),file=deployment.snapshotPath(root,name);audit.snapshot=name;if(!fs.existsSync(file))return json(res,404,{error:'备份不存在'});
@@ -138,6 +163,12 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
       const b=await read(req,32e6);account=currentAccount(t);if(!account?.owner||account.role!=='admin')return json(res,403,{error:'权限不足'});
+      if(p==='/api/backups/settings'){
+        if(!deployment.validBackupRetention(b.retentionDays))return json(res,400,{error:'保留天数须为 0–3650 的整数'});
+        deployment.saveBackupRetention(root,b.retentionDays);
+        backupRetentionDays=b.retentionDays; audit.retentionDays=backupRetentionDays;
+        return json(res,200,{retentionDays:backupRetentionDays});
+      }
       if(p==='/api/backups/create'){
         try {
           const sections = deployment.selectBackupSections(b.sections);
@@ -440,5 +471,6 @@ server.once('listening',()=>{
   console.log('排班日历已启动：'+address);
   openLocalBrowser(address);
   if(process.env.HOLIDAY_AUTO_SYNC!=='0'){const check=()=>holidays.syncMissingYears().catch(()=>console.warn('节假日后台同步暂不可用'));check();setInterval(check,86400000).unref();}
+  setInterval(clearExpiredBackups,3600000).unref();
 });
 server.listen(listenPort,settings.host);

@@ -97,6 +97,45 @@ function backup(directory, now = new Date()) {
 const backupName=/^(?:banxu-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}\.json$/;
 const backupSections = ['accounts', 'team', 'calendars'];
 const backupPageSize = 12;
+const defaultBackupRetention = 7;
+
+function validBackupRetention(days) {
+  return Number.isInteger(days) && days >= 0 && days <= 3650;
+}
+
+function readBackupRetention(root) {
+  const file = path.join(root, 'backup-settings.json');
+  if (!fs.existsSync(file)) return defaultBackupRetention;
+  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const days = settings?.retentionDays ?? defaultBackupRetention;
+  if (!validBackupRetention(days)) throw new Error('备份保留天数无效');
+  return days;
+}
+
+function saveBackupRetention(root, days) {
+  if (!validBackupRetention(days)) throw new Error('保留天数须为 0–3650 的整数');
+  const file = path.join(root, 'backup-settings.json');
+  const temporary = file + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify({retentionDays:days}), {mode:0o600});
+  fs.renameSync(temporary, file);
+}
+
+function expireSnapshots(root, days, now = Date.now()) {
+  if (!validBackupRetention(days)) throw new Error('备份保留天数无效');
+  const directory = path.join(root, 'snapshots');
+  if (!days || !fs.existsSync(directory)) return 0;
+  const cutoff = now - days * 86400000;
+  let removed = 0;
+  for (const entry of fs.readdirSync(directory, {withFileTypes:true})) {
+    if (!entry.isFile() || !backupName.test(entry.name)) continue;
+    const stamp = entry.name.replace(/^banxu-/, '').slice(0, 24).replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z');
+    const created = Date.parse(stamp);
+    if (!Number.isFinite(created) || new Date(created).toISOString() !== stamp || created > cutoff) continue;
+    fs.unlinkSync(path.join(directory, entry.name));
+    removed++;
+  }
+  return removed;
+}
 
 function scheduleData(source) {
   const {people,shifts,entries,notes,swaps,smartRoster,smartMonths,smartExclusions=[],smartRestGroups=[],smartFollowGroups=[]} = source;
@@ -223,4 +262,4 @@ function listSnapshots(root, requestedPage) {
   });
   return {files,page,pageSize:backupPageSize,total:names.length};
 }
-module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots};
+module.exports = {config, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};

@@ -3,6 +3,7 @@ const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${Str
 let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, deleteHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='team', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
 let smartRestMode='single',smartMaxWorkDays='auto',smartOptimization='min-cross',smartModeMonth='',smartModeCalendar='';
 let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={},backupPage=1;
+let auditDay='',auditCursors=[];
 const person=id=>data.people.find(x=>x.id===id)||{name:'未知人员',department:''}, shift=id=>data.shifts.find(x=>x.id===id)||{name:'未知班次',color:'gray'};
 const isAdmin=()=>data?.account?.role==='admin';
 const canManageBackups=()=>isAdmin()&&data.account.owner;
@@ -39,7 +40,19 @@ $('#logout').onclick=async()=>{try{await api('logout',{});}finally{showLogin();}
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
 $('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));
-function go(p){if(p==='backups'&&!canManageBackups()){toast('仅系统所有者可管理备份');return;}if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p))){toast('当前日历只有查看权限');return;}if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}if(p==='backups'&&page!=='backups')backupPage=1;page=p;document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(p==='backups'?'settings':p)));$('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份'}[p];render();}
+function go(p){
+  const settingsPage=['backups','audit'].includes(p);
+  if(settingsPage&&!canManageBackups()){toast('仅系统所有者可访问');return;}
+  if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p))){toast('当前日历只有查看权限');return;}
+  if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}
+  if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}
+  if(p==='backups'&&page!=='backups')backupPage=1;
+  if(p==='audit'&&page!=='audit'){auditDay='';auditCursors=[];}
+  page=p;
+  document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(settingsPage?'settings':p)));
+  $('#breadcrumb').textContent={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份',audit:'系统设置 / 审计日志'}[p];
+  render();
+}
 function heading(title,desc,action=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;}
 function card(label,num,sub,icon,color){return `<div class="card"><div><div class="label">${label}</div><strong>${num}</strong><div class="sub">${sub}</div></div><div class="stat-icon ${color}">${icon}</div></div>`;}
 const matches=e=>(!personFilter||e.personId===personFilter)&&(!shiftFilter||e.shiftId===shiftFilter);
@@ -747,6 +760,7 @@ function settings(){
         </div>
       </section>
       ${canManageBackups()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsBackupTitle"><div><h2 id="settingsBackupTitle">数据备份</h2><p>选择备份范围、查看历史记录或恢复备份。</p></div><button class="secondary" id="openBackups">管理备份 <span aria-hidden="true">›</span></button></section>':''}
+      ${canManageBackups()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsAuditTitle"><div><h2 id="settingsAuditTitle">审计日志</h2><p>查看登录、排班变更和备份操作记录。</p></div><button class="secondary" id="openAudit">查看日志 <span aria-hidden="true">›</span></button></section>':''}
       ${editable?`<section class="settings-panel settings-wide settings-danger" aria-labelledby="settingsClearTitle">
         <div class="settings-split">
           <div><h2 id="settingsClearTitle">清除排班</h2><p>仅影响「${esc(calendarName)}」。清除前可查看范围并确认，完成后无法直接撤销。</p></div>
@@ -765,7 +779,10 @@ function settings(){
     $('#clear').onclick=()=>clearMonthDialog();
     $('#clearAllCalendar').onclick=()=>clearCalendarDialog();
   }
-  if(canManageBackups())$('#openBackups').onclick=()=>go('backups');
+  if(canManageBackups()){
+    $('#openBackups').onclick=()=>go('backups');
+    $('#openAudit').onclick=()=>go('audit');
+  }
 }
 function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,shift(e.shiftId).name,shift(e.shiftId).start,shift(e.shiftId).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
 const backupAreas = {
@@ -773,7 +790,15 @@ const backupAreas = {
   team: ['默认团队日历', '人员、班次、排班、备注及智能规则'],
   calendars: ['附加日历', '个人和共享日历、成员权限及各自的排班']
 };
-const backupScopeText=sections=>sections.length===3?'全部系统数据':sections.map(section=>backupAreas[section][0]).join('、');
+function validBackupSections(sections){
+  return Array.isArray(sections)&&sections.length>0&&new Set(sections).size===sections.length&&sections.every(section=>Object.hasOwn(backupAreas,section));
+}
+function backupScopeText(sections){
+  if(sections===undefined)return '全部系统数据';
+  if(!validBackupSections(sections))return '范围未知';
+  return sections.length===Object.keys(backupAreas).length?'全部系统数据':sections.map(section=>backupAreas[section][0]).join('、');
+}
+const backupDownloadUrl=name=>'/api/backups/download?name='+encodeURIComponent(name);
 
 function createBackupDialog(){
   const options = Object.entries(backupAreas).map(([key,[label,description]]) =>
@@ -789,7 +814,14 @@ function createBackupDialog(){
   </div>`,async fields=>{
     const sections=Object.keys(backupAreas).filter(key=>fields['scope-'+key]==='on');
     if(fields.password!==fields.confirm)throw new Error('两次输入的密码不一致');
-    await api('backups/create',{sections,password:fields.password??''},'team');
+    const {name}=await api('backups/create',{sections,password:fields.password??''},'team');
+    if(typeof name!=='string'||!name)throw new Error('服务器未返回备份文件名');
+    const link=document.createElement('a');
+    link.href=backupDownloadUrl(name);
+    link.download=name;
+    document.body.append(link);
+    link.click();
+    link.remove();
     backupPage=1;
   },null,'创建备份');
   const optionsInputs=$('#modalBody').querySelectorAll('[data-backup-scope]');
@@ -841,8 +873,7 @@ function restoreBackupDialog(record=null){
       if(!scope.isConnected||input.files[0]!==file)return;
       const sections=parsed?.version===1?Object.keys(backupAreas):parsed?.sections;
       if(parsed?.format!=='banxu-schedule-backup'||![1,2].includes(parsed.version)||
-         typeof parsed.encrypted!=='boolean'||!Array.isArray(sections)||!sections.length||
-         new Set(sections).size!==sections.length||sections.some(key=>!Object.hasOwn(backupAreas,key)))throw new Error();
+         typeof parsed.encrypted!=='boolean'||!validBackupSections(sections))throw new Error();
       importedFile=parsed;update({sections,encrypted:parsed.encrypted});
     } catch {
       if(scope.isConnected&&input.files[0]===file)$('#modalError').textContent='无法读取有效的班序备份文件';
@@ -851,7 +882,17 @@ function restoreBackupDialog(record=null){
 }
 
 function backupSize(bytes){
+  if(!Number.isFinite(bytes)||bytes<0)return '—';
   return bytes>=1048576?(bytes/1048576).toLocaleString('zh-CN',{maximumFractionDigits:1})+' MB':Math.ceil(bytes/1024)+' KB';
+}
+
+function backupRetentionDialog(retentionDays){
+  modal('备份保留设置',`<div class="backup-form">
+    <label>服务器备份保留天数<input type="number" name="retentionDays" min="0" max="3650" step="1" value="${retentionDays}" required></label>
+    <p class="hint">服务器每小时检查并清理超期备份。填 0 表示长期保留。已经下载的文件仍保存在本地。</p>
+  </div>`,async fields=>{
+    await api('backups/settings',{retentionDays:Number(fields.retentionDays)},'team');
+  },null,'保存设置');
 }
 
 async function loadBackupHistory(history){
@@ -859,19 +900,27 @@ async function loadBackupHistory(history){
   try {
     const result=await api('backups?page='+backupPage,undefined,'team');
     if(!history.isConnected||!data)return;
-    backupPage=result.page;
-    const lastPage=Math.max(1,Math.ceil(result.total/result.pageSize));
+    if(!Array.isArray(result.files))throw new Error('无法读取备份列表');
+    backupPage=Number.isInteger(result.page)?result.page:1;
+    const total=Number.isInteger(result.total)?result.total:result.files.length;
+    const lastPage=Math.max(1,Math.ceil(total/(result.pageSize||total||1)));
+    const retention=$('#backupRetention');
+    if(Number.isInteger(result.retentionDays)){
+      retention.textContent=result.retentionDays===0?'保留设置 · 长期保留':'保留设置 · '+result.retentionDays+' 天';
+      retention.disabled=false;
+      retention.onclick=()=>backupRetentionDialog(result.retentionDays);
+    }
     const rows=result.files.map(file=>{
-      if(file.damaged)return `<li class="backup-row"><div class="backup-row-details"><strong>${esc(file.name)}</strong><small>文件无法读取</small></div><span class="badge gray">不可用</span></li>`;
+      if(file.damaged||(file.sections!==undefined&&!validBackupSections(file.sections)))return `<li class="backup-row"><div class="backup-row-details"><strong>${esc(file.name)}</strong><small>文件无法读取</small></div><span class="badge gray">不可用</span></li>`;
       const created=new Date(file.createdAt);
       return `<li class="backup-row">
         <div class="backup-row-details"><time datetime="${esc(file.createdAt)}">${esc(created.toLocaleString('zh-CN'))}</time><small>${esc(file.name)}</small></div>
         <div class="backup-row-scope"><span>${esc(backupScopeText(file.sections))}</span><small>${backupSize(file.size)}</small></div>
         <span class="badge ${file.encrypted?'green':'gray'}">${file.encrypted?'已加密':'未加密'}</span>
-        <div class="backup-row-actions"><a class="settings-download" href="/api/backups/download?name=${encodeURIComponent(file.name)}" download>下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
+        <div class="backup-row-actions"><a class="settings-download" href="${backupDownloadUrl(file.name)}" download>下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
       </li>`;
     }).join('');
-    history.innerHTML=`<div class="backup-list-heading"><h2 id="backupHistoryTitle">历史备份</h2><span>${result.total} 份</span></div>
+    history.innerHTML=`<div class="backup-list-heading"><h2 id="backupHistoryTitle">历史备份</h2><span>${total} 份</span></div>
       ${rows?`<ul class="backup-list">${rows}</ul>`:'<div class="backup-empty">还没有备份。创建后可在这里下载或恢复。</div>'}
       ${lastPage>1?`<div class="backup-pages"><button class="secondary" id="backupPrev" ${backupPage===1?'disabled':''}>上一页</button><span aria-live="polite">第 ${backupPage} / ${lastPage} 页</span><button class="secondary" id="backupNext" ${backupPage===lastPage?'disabled':''}>下一页</button></div>`:''}`;
     history.querySelectorAll('[data-restore]').forEach(button=>button.onclick=()=>{
@@ -892,7 +941,7 @@ async function loadBackupHistory(history){
 function backups(){
   $('#content').innerHTML=`<div class="backup-screen">
     <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
-    ${heading('数据备份','手动保存系统数据，或从已有备份恢复。','<div class="backup-actions"><button class="secondary" id="restoreFile">从文件恢复</button><button class="primary" id="createBackup">创建备份</button></div>')}
+    ${heading('数据备份','创建后自动下载，也可以从历史备份或本地文件恢复。','<div class="backup-actions"><button class="secondary" id="backupRetention" disabled>保留设置</button><button class="secondary" id="restoreFile">从文件恢复</button><button class="primary" id="createBackup">创建备份</button></div>')}
     <section id="backupHistory" class="backup-history" aria-label="历史备份"></section>
   </div>`;
   $('#backToSettings').onclick=()=>go('settings');
@@ -900,5 +949,66 @@ function backups(){
   $('#restoreFile').onclick=()=>restoreBackupDialog();
   loadBackupHistory($('#backupHistory'));
 }
-function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups}[page])();}
+const auditActions={
+  '/api/login':'登录','/api/logout':'退出登录','/api/password':'修改密码','/api/accounts':'管理账号',
+  '/api/calendars':'管理日历','/api/entry':'修改排班','/api/note':'修改备注','/api/swap':'换班操作',
+  '/api/person':'管理人员','/api/people-batch':'批量管理人员','/api/people-bulk':'批量调整人员','/api/shift':'管理班次',
+  '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班',
+  '/api/smart/exclusions':'修改班次规则','/api/smart/rest-groups':'修改互斥休息规则','/api/smart/follow-groups':'修改跟班规则',
+  '/api/schedule-report':'检查排班','/api/holidays/sync':'同步节假日','/api/data':'访问日历',
+  '/api/backups':'查看备份列表','/api/backups/create':'创建备份','/api/backups/download':'下载备份',
+  '/api/backups/restore':'恢复备份','/api/backups/settings':'修改保留设置','/api/audit':'查看审计日志',
+  '/api/unknown':'其他请求',backup_retention:'清理过期备份'
+};
+
+async function loadAuditHistory(history){
+  history.innerHTML='<div class="backup-empty" role="status">正在加载日志…</div>';
+  try {
+    const query=new URLSearchParams();
+    if(auditDay)query.set('day',auditDay);
+    if(auditCursors.length)query.set('before',auditCursors.at(-1));
+    const result=await api('audit?'+query,undefined,'team');
+    if(!history.isConnected||!data)return;
+    auditDay=result.day;
+    const dates=[...new Set([result.day,...result.dates])].sort().reverse();
+    const outcomes={success:['成功','green'],rejected:['拒绝','gray'],error:['错误','pink'],aborted:['已中断','gray']};
+    history.innerHTML=`<div class="backup-list-heading audit-list-heading"><label>日期（UTC）
+        <select id="auditDay">${dates.map(day=>`<option value="${esc(day)}" ${day===auditDay?'selected':''}>${esc(day)}</option>`).join('')}</select></label>
+        <button class="secondary" id="auditRefresh">刷新</button></div>
+      ${result.enabled?'':'<div class="backup-empty">当前实例未启用审计记录。</div>'}
+      ${result.events.length?`<ul class="backup-list">${result.events.map(event=>{
+        const [outcome,color]=outcomes[event.outcome]??['未知','gray'];
+        const actor=event.username||event.accountId||(event.event==='backup_retention'?'系统':'未登录');
+        const details=event.event==='backup_retention'?`已清理 ${esc(event.removed)} 份 · 保留 ${esc(event.retentionDays)} 天`:
+          event.snapshot?esc(event.snapshot):esc([event.method,event.route,event.status].filter(value=>value!=null).join(' · '));
+        return `<li class="audit-row">
+          <div class="backup-row-details"><strong>${esc(auditActions[event.route]??'系统操作')}</strong><small>${details}</small></div>
+          <div class="backup-row-details"><span>${esc(actor)}</span><small>${esc(event.clientIp||'—')}</small></div>
+          <div class="backup-row-details"><time datetime="${esc(event.at)}">${esc(new Date(event.at).toLocaleString('zh-CN'))}</time>${event.requestId?`<small title="${esc(event.requestId)}">请求 ${esc(String(event.requestId).slice(0,8))}</small>`:''}</div>
+          <span class="badge ${color}">${outcome}</span></li>`;
+      }).join('')}</ul>`:'<div class="backup-empty">所选日期暂无日志。</div>'}
+      ${auditCursors.length||result.nextCursor?`<div class="backup-pages"><button class="secondary" id="auditPrev" ${auditCursors.length?'':'disabled'}>上一页</button><span>第 ${auditCursors.length+1} 页</span><button class="secondary" id="auditNext" ${result.nextCursor?'':'disabled'}>下一页</button></div>`:''}`;
+    history.querySelector('#auditDay').onchange=({target})=>{auditDay=target.value;auditCursors=[];loadAuditHistory(history);};
+    history.querySelector('#auditRefresh').onclick=()=>{auditCursors=[];loadAuditHistory(history);};
+    const prev=history.querySelector('#auditPrev'),next=history.querySelector('#auditNext');
+    if(prev)prev.onclick=()=>{auditCursors.pop();loadAuditHistory(history);};
+    if(next)next.onclick=()=>{auditCursors.push(result.nextCursor);loadAuditHistory(history);};
+  } catch (error) {
+    if(history.isConnected&&data){
+      history.innerHTML=`<div class="backup-empty" role="status"><p>${esc(error.message)}</p><button class="secondary">重试</button></div>`;
+      history.querySelector('button').onclick=()=>loadAuditHistory(history);
+    }
+  }
+}
+
+function auditLogs(){
+  $('#content').innerHTML=`<div class="backup-screen">
+    <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
+    ${heading('审计日志','按日期查看操作、操作者、来源地址及结果。')}
+    <section class="backup-history" id="auditHistory" aria-label="审计记录"></section>
+  </div>`;
+  $('#backToSettings').onclick=()=>go('settings');
+  loadAuditHistory($('#auditHistory'));
+}
+function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();}
 api('data').then(showApp).catch(showLogin);

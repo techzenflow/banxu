@@ -4,7 +4,7 @@
 
 ## GitHub Actions 发布镜像
 
-[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签会发布同名镜像标签，例如 `techzenflow/banxu:v1.21.0`。部署时使用明确的版本标签。
+[发布工作流](../.github/workflows/docker.yml)先执行 `npm run check` 和 `npm test`，再为 Linux AMD64 和 ARM64 构建镜像。推送 `main` 或开拉取请求会执行测试和构建。推送与 `package.json` 版本一致的 `vX.Y.Z` Git 标签会发布同名镜像标签，例如 `techzenflow/banxu:v1.21.1`。部署时使用明确的版本标签。
 
 在 Docker Hub 创建 `banxu` 仓库后，到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加：
 
@@ -148,7 +148,9 @@ docker compose up -d
 
 迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
 
-系统所有者可在「系统设置 → 管理备份」创建手动快照，快照保存在数据目录 `snapshots/`，新文件以 `banxu-` 开头。历史备份按页查看，旧快照可继续下载和恢复。快照支持密码加密。
+系统所有者可在「系统设置 → 管理备份」创建手动快照，成功后浏览器自动下载，服务器副本保存在数据目录 `snapshots/`。新文件以 `banxu-` 开头，快照支持密码加密。历史备份按页查看。
+
+网页快照及恢复前的安全副本默认在服务器保留 7 天。保留设置支持 0–3650 天，填 0 可长期保留。服务启动后每小时核对文件创建时间并清理超期备份，旧版服务器快照也按此规则保留。已下载的文件和命令行手动备份独立保存。
 
 创建备份时选择登录账号、默认团队日历或附加日历。团队日历包含人员、班次、排班、日期备注、换班及智能排班规则。附加日历包含个人日历和额外团队日历、归属和共享关系。迁移到另一台服务器时，可同时备份账号和附加日历以保留这些关系。单独恢复账号或附加日历时，系统会核对依赖账号，校验失败时保留现有数据。
 
@@ -166,7 +168,7 @@ sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 
 ## 运维和限制
 
-- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作、备份列表／创建／下载／恢复。原始输出可用 `docker compose logs -f banxu` 查看，同一批审计事件也按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`，包含时间、版本、请求 ID、经可信代理解析的源 IP、账号 ID、操作和结果。
+- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
 - 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
 - `/healthz` 是无敏感业务数据的进程健康检查；不代表智能排班求解一定可行。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。
