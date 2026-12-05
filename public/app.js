@@ -39,7 +39,22 @@ $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#login
 $('#logout').onclick=async()=>{try{await api('logout',{});}finally{showLogin();}};
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
 $('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
-document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));
+const mobileNavToggle=$('#mobileNavToggle');
+const mobileNavOpen=()=>mobileNavToggle.getAttribute('aria-expanded')==='true';
+mobileNavToggle.onclick=()=>mobileNavToggle.setAttribute('aria-expanded',String(!mobileNavOpen()));
+$('#app .sidebar').addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&mobileNavOpen()){
+    mobileNavToggle.setAttribute('aria-expanded','false');
+    mobileNavToggle.focus();
+  }
+});
+document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
+  if(mobileNavOpen()&&mobileNavToggle.getClientRects().length){
+    mobileNavToggle.setAttribute('aria-expanded','false');
+    mobileNavToggle.focus();
+  }
+  go(button.dataset.page);
+});
 function go(p){
   const settingsPage=['backups','audit'].includes(p);
   if(settingsPage&&!canManageBackups()){toast('仅系统所有者可访问');return;}
