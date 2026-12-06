@@ -221,7 +221,7 @@
   .app-navigation{display:block;min-height:0;overflow-y:auto;padding-bottom:8px}
   .sidebar-bottom{position:relative;margin-top:auto;padding-top:12px;border-top:1px solid var(--border)}
   .sidebar-bottom .side-foot{margin:0 0 12px;padding:0 3px;border:0}
-  .sidebar-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .sidebar-actions{display:grid}
   .sidebar-actions .sidebar-action{
     display:flex;
     align-items:center;
@@ -237,7 +237,6 @@
     white-space:nowrap;
   }
   .sidebar-actions .sidebar-action:hover{background:#f3f6fc}
-  .sidebar-actions #desktopSettings.active{background:#eaf0fe;color:#274cb3}
   .sidebar-actions #logout:hover{background:#fff4f4;border-color:#f2d5d8;color:#ab3744}
   .system-navigation{display:none}
 }
@@ -313,7 +312,7 @@
   .mobile-navigation .logo{width:36px;height:36px;font-size:18px}
   .mobile-navigation .app-navigation{display:block;padding:10px 0 0}
   .mobile-navigation .sidebar-bottom,.mobile-navigation .sidebar-actions{display:contents}
-  .mobile-navigation #desktopSettings{display:none}
+  .mobile-navigation .desktop-settings-nav{display:none}
   .mobile-navigation .system-navigation{order:1;padding-bottom:14px}
   .mobile-navigation .nav-label{padding:12px 9px 6px;color:#61718c}
   .mobile-navigation nav{gap:3px}

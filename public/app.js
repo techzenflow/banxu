@@ -1,6 +1,6 @@
 const $=s=>document.querySelector(s), esc=(v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`, from=s=>new Date(s+'T00:00:00'), today=key(new Date()), weekdays=['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
-let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, deleteHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='team', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
+let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='team', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
 let smartRestMode='single',smartMaxWorkDays='auto',smartOptimization='min-cross',smartModeMonth='',smartModeCalendar='';
 let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={},backupPage=1;
 let auditDay='',auditCursors=[],calendarFiltersOpen=false;
@@ -360,9 +360,25 @@ async function showScheduleReport(target){
 function move(delta){if(view==='week'){const d=from(selected);d.setDate(d.getDate()+delta*7);selected=key(d);month=d;}else{month=new Date(month.getFullYear(),month.getMonth()+delta,1);selected=key(month);}render();}
 function detail(pairs,personChanges){const d=from(selected),entries=data.entries.filter(e=>e.date===selected&&matches(e)).sort(byShiftOrder),note=data.notes[selected];$('#detail').innerHTML=`<div class="detail-title"><div><div class="eyebrow">日程详情</div><h2>${d.getMonth()+1}月${d.getDate()}日</h2><p>${d.getFullYear()}年 · ${weekdays[d.getDay()]} ${selected===today?' · 今天':''}</p></div><div class="day-detail-badges"><span class="badge blue">${entries.length} 条</span>${daySwapBadge(pairs,selected)}</div></div>${holidayDetail(selected)}${personSwapComparison(personChanges,selected)}<div class="detail-section">当日排班 <button class="text-button" id="detailAdd">＋ 添加</button></div>${entries.length?entries.map(e=>{const p=person(e.personId),s=shift(e.shiftId),change=latestSwap(e);return `<div class="d-entry" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} role="button" tabindex="0"><div class="row"><b>${esc(p.name)} ${change?swapMark():''}</b><span class="badge ${s.color}">${esc(s.name)}</span></div><p>${esc(p.department||'未分组')} · ${esc(time(s))}</p>${change?`<p class="view-swap-link">查看换班详情</p>`:''}${e.note?`<p class="full-remark">排班备注：${esc(e.note)}</p>`:''}</div>`;}).join(''):'<div class="empty">暂无符合条件的排班</div>'}<div class="detail-section">日期备注 <button class="text-button" id="noteEdit">${note?'编辑':'＋ 添加'}</button></div>${note?`<div class="note-box">${esc(note)}</div>`:'<div class="empty">暂无日期备注</div>'}<button class="primary wide" id="detailNew">＋ 新建排班</button>`;$('#detailAdd').onclick=$('#detailNew').onclick=()=>entryDialog(null,selected);$('#noteEdit').onclick=()=>noteDialog(selected);bindEntries();}
 function bindEntries(){document.querySelectorAll('[data-entry]').forEach(el=>{if(!canEditCalendar()&&el.classList.contains?.('text-button'))el.textContent='查看';el.onclick=e=>{e.stopPropagation();const entry=data.entries.find(x=>x.id===el.dataset.entry);if(!entry)return;if(el.dataset.viewSwap==='true'||!canEditCalendar())showSwapDetails(entry);else entryDialog(entry);};if(el.tagName!=='BUTTON')el.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();el.click();}};});}
-function modal(title,body,handler,del,submitLabel='保存'){$('#modalTitle').textContent=title;$('#modalBody').innerHTML=body;$('#modalError').textContent='';modalHandler=handler;deleteHandler=del;$('#modalDelete').classList.toggle('hidden',!del);const submit=$('#modalForm button[type=submit]');submit.textContent=submitLabel;submit.disabled=false;submit.classList.toggle('danger',submitLabel==='确认清除');submit.classList.toggle('primary',submitLabel!=='确认清除');$('#modal').showModal();}
+function modal(title,body,handler,del,submitLabel='保存'){
+  $('#modalTitle').textContent=title;
+  $('#modalBody').innerHTML=body;
+  $('#modalError').textContent='';
+  modalHandler=handler;
+  const deleteButton=$('#modalDelete');
+  deleteButton.textContent=del?.preview?'强制删除':'删除';
+  deleteButton.classList.toggle('hidden',!del);
+  deleteButton.disabled=false;
+  deleteButton.onclick=del?.preview??(del?()=>deleteModalRecord(del):null);
+  const submit=$('#modalForm button[type=submit]');
+  submit.textContent=submitLabel;
+  submit.disabled=false;
+  submit.classList.toggle('danger',submitLabel==='确认清除');
+  submit.classList.toggle('primary',submitLabel!=='确认清除');
+  $('#modal').showModal();
+}
 $('#closeModal').onclick=$('#cancelModal').onclick=()=>$('#modal').close();$('#modalForm').onsubmit=async e=>{e.preventDefault();if(!modalHandler){$('#modal').close();return;}const button=e.target.querySelector('[type=submit]');button.disabled=true;try{await modalHandler(Object.fromEntries(new FormData(e.target)));$('#modal').close();render();toast('保存成功');}catch(err){$('#modalError').textContent=err.message;}finally{button.disabled=false;}};
-$('#modalDelete').onclick=async()=>{if(!deleteHandler||!confirm('确定删除这条记录吗？'))return;try{await deleteHandler();$('#modal').close();render();toast('已删除');}catch(err){$('#modalError').textContent=err.message;}};
+async function deleteModalRecord(del){if(!confirm('确定删除这条记录吗？'))return;try{await del();$('#modal').close();render();toast('已删除');}catch(err){$('#modalError').textContent=err.message;}}
 function entryDialog(entry,date=selected){
   if(!entry){newEntryDialog(date);return;}
   modal('编辑排班',`${swapDetails(entry)}
@@ -769,12 +785,13 @@ function people(){
  const saveOrder=async(id,target)=>{if(busy)return;const expectedIds=data.people.map(p=>p.id),ids=moveShiftOrder(expectedIds,id,target);if(!ids)return;busy=true;try{data=await api('person',{action:'reorder',ids,expectedIds});smartPreview=null;toast('人员顺序已保存');}catch(error){toast(error.message);}finally{busy=false;if(page==='people')people();}};
  $('#addPerson').onclick=()=>personDialog();$('#batchPeople').onclick=peopleBatchDialog;document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>personDialog(data.people.find(p=>p.id===b.dataset.person)));document.querySelectorAll('[data-move-person]').forEach(b=>b.onclick=()=>saveOrder(b.dataset.movePerson,0));bindDragSort(saveOrder,()=>busy);
 }
-async function previewPersonDeletion(button){
- const calendar=activeCalendarId,id=button.dataset.forcePerson;
+async function previewPersonDeletion(id){
+ const calendar=activeCalendarId,dialog=$('#modal'),body=$('#modalBody'),contents=body.firstChild,button=$('#modalDelete');
+ const isCurrent=()=>dialog.open&&body.firstChild===contents&&activeCalendarId===calendar;
  button.disabled=true;
  try{
    const preview=await api('person',{action:'delete-preview',id},calendar);
-   if(activeCalendarId!==calendar||!button.isConnected)return;
+   if(!isCurrent())return;
    const labels={entries:'条排班记录',roster:'项固定名单',exclusions:'条班次排除规则',restGroups:'组轮休规则',followGroups:'组跟班规则',smartMonths:'个月的智能排班记录',swaps:'条换班历史'};
    const affected=Object.entries(labels).filter(([key])=>preview.counts[key]>0);
    modal('强制删除人员',`<p class="hint">将从当前日历删除 <b>${esc(preview.person.name)}</b>，并清理以下关联数据。其他人员的排班保留。</p>
@@ -790,8 +807,8 @@ async function previewPersonDeletion(button){
    submit.classList.add('danger');
    submit.disabled=true;
    $('#confirmPersonDeletion').onchange=event=>{submit.disabled=!event.target.checked;};
- }catch(error){toast(error.message);}
- finally{button.disabled=false;}
+ }catch(error){if(isCurrent())toast(error.message);}
+ finally{if(body.firstChild===contents)button.disabled=false;}
 }
 function peopleRemovalReason(id){if(data.entries.some(e=>e.personId===id))return '有排班记录';if((data.smartRoster||[]).includes(id))return '固定智能排班名单';if((data.smartExclusions||[]).some(e=>e.personId===id))return '有班次排除规则';if((data.smartRestGroups||[]).some(g=>g.personIds.includes(id)))return '有不可同时轮休规则';if((data.smartFollowGroups||[]).some(g=>g.leaderId===id||g.followerIds.includes(id)))return '有跟班规则';if(Object.values(data.smartMonths||{}).some(m=>m.roster?.includes(id)))return '有已发布智能排班';if((data.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===id)))return '有换班历史';return '';}
 function collectPeopleBatch(rows,validate=true){const adds=[],updates=[],deletes=[];for(const [i,row] of rows.entries()){if(row.deleted){if(row.id)deletes.push({id:row.id,previous:row.previous});continue;}const name=row.name.trim(),department=row.department.trim();if(!row.id&&!name&&!department)continue;if(validate&&(!name||name.length>30||department.length>30))throw Error(`第 ${i+1} 行：请输入姓名，姓名和部门均不得超过30个字符`);if(!row.id)adds.push({name,department});else if(name!==row.previous.name||department!==row.previous.department)updates.push({id:row.id,name,department,previous:row.previous});}return {adds,updates,deletes};}
@@ -805,12 +822,12 @@ function peopleBatchDialog(){
 }
 function personDialog(p={name:'',department:''}){
   const linked=p.id&&peopleRemovalReason(p.id);
+  const del=linked?{preview:()=>previewPersonDeletion(p.id)}:
+    p.id?async()=>{data=await api('person',{action:'delete',id:p.id});}:null;
   modal(p.id?'编辑人员':'添加人员',`<label>姓名<input name="name" value="${esc(p.name)}" required maxlength="30"></label>
     <label>所属部门<input name="department" value="${esc(p.department)}" maxlength="30" placeholder="例如：运营组"></label>
-    ${linked?`<p class="hint">该人员存在关联记录，可预览后强制删除。</p><button type="button" class="danger" id="forceFromPersonEdit" data-force-person="${esc(p.id)}">强制删除</button>`:''}`,
-    async b=>{data=await api('person',{...b,id:p.id});},
-    p.id&&!linked?async()=>{data=await api('person',{action:'delete',id:p.id});}:null);
-  if(linked)$('#forceFromPersonEdit').onclick=event=>previewPersonDeletion(event.currentTarget);
+    ${linked?'<p class="hint">该人员存在关联记录，可预览后强制删除。</p>':''}`,
+    async b=>{data=await api('person',{...b,id:p.id});},del);
 }
 function moveShiftOrder(ids,id,target){const from=ids.indexOf(id);if(from<0||target<0||target>=ids.length||from===target)return null;const next=ids.slice();next.splice(from,1);next.splice(target,0,id);return next;}
 function sortGrip(id,name){return `<button type="button" class="sort-grip" data-drag-sort="${esc(id)}" title="按住并拖动排序" aria-label="拖动${esc(name)}排序"><span aria-hidden="true">⠿</span><small>拖动</small></button>`;}
