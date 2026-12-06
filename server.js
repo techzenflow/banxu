@@ -99,6 +99,34 @@ function currentAccount(t){const session=sessions.get(t);if(!session||session.ex
 function revokeSessions(accountId,except){for(const [k,session] of sessions)if(session.accountId===accountId&&k!==except)sessions.delete(k);}
 const TEAM_CALENDAR='team';
 function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(work.smartRestGroups.some(g=>g.personIds.includes(personId)))return '仍有不可同时轮休规则';if(work.smartFollowGroups.some(g=>g.leaderId===personId||g.followerIds.includes(personId)))return '仍有跟班规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
+function personDeletionImpact(work,personId){
+  return {
+    entries:work.entries.filter(entry=>entry.personId===personId),
+    roster:work.smartRoster.filter(id=>id===personId),
+    exclusions:work.smartExclusions.filter(rule=>rule.personId===personId),
+    restGroups:work.smartRestGroups.filter(group=>group.personIds.includes(personId)),
+    followGroups:work.smartFollowGroups.filter(group=>group.leaderId===personId||group.followerIds.includes(personId)),
+    smartMonths:Object.entries(work.smartMonths).filter(([,plan])=>
+      plan.roster?.includes(personId)||plan.startAnchor?.personId===personId||plan.weekends?.some(day=>day.personId===personId)),
+    swaps:work.swaps.filter(swap=>[...(swap.before||[]),...(swap.after||[])].some(entry=>entry.personId===personId))
+  };
+}
+
+function removePersonSchedule(work,personId,impact){
+  const keepOthers=items=>items.filter(id=>id!==personId);
+  const removeRecords=(records,affected)=>{
+    const removed=new Set(affected.map(item=>item.id));
+    return records.filter(item=>!removed.has(item.id));
+  };
+  work.entries=removeRecords(work.entries,impact.entries);
+  work.smartRoster=keepOthers(work.smartRoster);
+  work.smartExclusions=removeRecords(work.smartExclusions,impact.exclusions);
+  work.smartRestGroups=work.smartRestGroups.map(group=>({...group,personIds:keepOthers(group.personIds)})).filter(group=>group.personIds.length>=2);
+  work.smartFollowGroups=work.smartFollowGroups.filter(group=>group.leaderId!==personId)
+    .map(group=>({...group,followerIds:keepOthers(group.followerIds)})).filter(group=>group.followerIds.length);
+  for(const [month] of impact.smartMonths)delete work.smartMonths[month];
+  work.swaps=removeRecords(work.swaps,impact.swaps);
+}
 function validPersonFields(p){return p&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.trim().length<=30&&typeof p.department==='string'&&p.department.trim().length<=30;}
 function scopeFor(account,calendarId=TEAM_CALENDAR){
   if(calendarId===TEAM_CALENDAR)return {id:TEAM_CALENDAR,name:'团队共享日历',kind:'team',canEdit:account.role==='admin',data:scheduleData(db)};
@@ -429,7 +457,18 @@ const server=http.createServer(async(req,res)=>{
     }else if(p==='/api/note'){
       if(!validDate(b.date))return json(res,400,{error:'日期不正确'});const note=clean(b.note,1000);if(note)work.notes[b.date]=note;else delete work.notes[b.date];
     }else if(p==='/api/person'){
-      if(b.action==='delete'){const reason=personRemovalReason(work,b.id);if(reason)return json(res,409,{error:'该人员'+reason+'，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
+      if(b.action==='delete-preview'||b.action==='force-delete'){
+        const person=work.people.find(item=>item.id===b.id);
+        if(!person)return json(res,404,{error:'人员不存在或已删除'});
+        const impact=personDeletionImpact(work,person.id);
+        const counts=Object.fromEntries(Object.entries(impact).map(([key,records])=>[key,records.length]));
+        const signature=crypto.createHash('sha256').update(JSON.stringify({calendarId,person,impact})).digest('hex');
+        if(b.action==='delete-preview')return json(res,200,{person,counts,signature});
+        if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'人员或关联记录已变化，请重新预览后确认'});
+        removePersonSchedule(work,person.id,impact);
+        work.people=work.people.filter(item=>item.id!==person.id);
+      }
+      else if(b.action==='delete'){const reason=personRemovalReason(work,b.id);if(reason)return json(res,409,{error:'该人员'+reason+'，无法删除'});work.people=work.people.filter(x=>x.id!==b.id);}
       else if(b.action==='reorder'){const current=work.people.map(p=>p.id);if(!Array.isArray(b.ids)||b.ids.length!==current.length||new Set(b.ids).size!==current.length||b.ids.some(id=>!current.includes(id)))return json(res,400,{error:'人员排序不正确，请刷新后重试'});if(!Array.isArray(b.expectedIds)||JSON.stringify(b.expectedIds)!==JSON.stringify(current))return json(res,409,{error:'人员顺序已变化，请刷新后重试'});const byId=new Map(work.people.map(p=>[p.id,p]));work.people=b.ids.map(id=>byId.get(id));}
       else {const name=clean(b.name,30);if(!name)return json(res,400,{error:'请输入姓名'});const v={id:b.id||id(),name,department:clean(b.department,30)},index=work.people.findIndex(x=>x.id===v.id);if(index>=0)work.people=work.people.map((p,i)=>i===index?v:p);else work.people.push(v);}
     }else if(p==='/api/shift'){

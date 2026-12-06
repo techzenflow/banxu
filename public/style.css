@@ -213,6 +213,8 @@
 .clear-calendar-sections legend{margin-bottom:8px;font-weight:700}
 .clear-calendar-sections label{margin:0;padding:8px;border:1px solid var(--border);border-radius:8px}
 .clear-calendar-select-all{grid-column:1/-1}
+.people-row-actions{white-space:nowrap}
+.person-delete-impact{margin:12px 0 16px;padding-left:22px;line-height:1.8;color:#485b77}
 @media(max-width:440px){.clear-calendar-sections{grid-template-columns:1fr}}
 
 @media screen and (min-width:601px){
