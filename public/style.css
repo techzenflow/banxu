@@ -80,6 +80,7 @@
 .settings-download:focus-visible,.backup-choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .backup-form{display:grid;gap:14px}
 .backup-form .backup-options{margin:0;padding:0;border:0;min-width:0;display:grid;gap:8px}
+.backup-form .backup-options[hidden]{display:none}
 .backup-options legend{margin-bottom:8px;font-weight:700}
 .backup-form .backup-choice{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:start;gap:10px;margin:0;padding:11px 12px;border:1px solid var(--border);border-radius:9px;cursor:pointer}
 .backup-form .backup-choice:has(input:checked){background:#f0f5ff;border-color:#9db4f4}

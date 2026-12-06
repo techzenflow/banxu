@@ -1012,7 +1012,12 @@ const backupAreas = {
 function validBackupSections(sections){
   return Array.isArray(sections)&&sections.length>0&&new Set(sections).size===sections.length&&sections.every(section=>Object.hasOwn(backupAreas,section));
 }
-function backupScopeText(sections){
+function validBackupCalendar(calendar){
+  return typeof calendar?.id==='string'&&/^(team|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(calendar.id)&&
+    typeof calendar.name==='string'&&calendar.name.trim()&&calendar.name.length<=40;
+}
+function backupScopeText({sections,calendar}){
+  if(calendar)return '单个日历 · '+calendar.name;
   if(sections===undefined)return '全部系统数据';
   if(!validBackupSections(sections))return '范围未知';
   return sections.length===Object.keys(backupAreas).length?'全部系统数据':sections.map(section=>backupAreas[section][0]).join('、');
@@ -1041,11 +1046,18 @@ async function downloadBackup(name){
 }
 
 function createBackupDialog(){
-  const options = Object.entries(backupAreas).map(([key,[label,description]]) =>
+  const calendars=data.calendars.filter(calendar=>calendar.canEdit);
+  const choices = Object.entries(backupAreas).map(([key,[label,description]]) =>
     `<label class="backup-choice"><input type="checkbox" name="scope-${key}" data-backup-scope><span><strong>${label}</strong><small>${description}</small></span></label>`).join('');
   modal('创建备份',`<div class="backup-form">
-    <fieldset class="backup-options"><legend>备份范围</legend>${options}</fieldset>
-    <p class="backup-form-note">迁移附加日历时，可以同时勾选登录账号以保留日历归属和共享权限。</p>
+    <label>备份范围<select id="backupMode"><option value="calendar">单个日历</option><option value="system">按系统模块</option></select></label>
+    <fieldset class="backup-options" id="backupCalendarOptions">
+      <label>选择日历<select name="calendarId" id="backupCalendar" required>${options(calendars,activeCalendarId,'请选择日历')}</select></label>
+      <p class="backup-form-note">包含该日历的人员、班次、排班、备注、换班历史及智能排班规则。</p>
+    </fieldset>
+    <fieldset class="backup-options" id="backupSystemOptions" hidden disabled><legend>系统模块</legend>${choices}
+      <p class="backup-form-note">迁移全部附加日历时，可同时备份登录账号以保留日历归属和共享权限。</p>
+    </fieldset>
     <label class="backup-choice"><input type="checkbox" id="backupEncrypt"><span><strong>使用密码加密</strong><small>恢复备份时需要输入此密码。</small></span></label>
     <div id="backupPasswords" class="two-col" hidden>
       <label>备份密码<input type="password" name="password" maxlength="200" autocomplete="new-password"></label>
@@ -1054,15 +1066,20 @@ function createBackupDialog(){
   </div>`,async fields=>{
     const sections=Object.keys(backupAreas).filter(key=>fields['scope-'+key]==='on');
     if(fields.password!==fields.confirm)throw new Error('两次输入的密码不一致');
-    const {name}=await api('backups/create',{sections,password:fields.password??''},'team');
+    const scope=fields.calendarId?{calendarId:fields.calendarId}:{sections};
+    const {name}=await api('backups/create',{...scope,password:fields.password??''},'team');
     if(typeof name!=='string'||!name)throw new Error('服务器未返回备份文件名');
     backupPage=1;
     downloadBackup(name).catch(()=>toast('备份已保存，可在历史备份中重试下载'));
   },null,'创建备份');
   const optionsInputs=$('#modalBody').querySelectorAll('[data-backup-scope]');
   const encryption=$('#backupEncrypt'),passwords=$('#backupPasswords'),submit=$('#modalForm [type=submit]');
+  const mode=$('#backupMode'),calendarOptions=$('#backupCalendarOptions'),systemOptions=$('#backupSystemOptions'),calendar=$('#backupCalendar');
   function update(){
-    submit.disabled=![...optionsInputs].some(input=>input.checked);
+    const single=mode.value==='calendar';
+    calendarOptions.hidden=calendarOptions.disabled=!single;
+    systemOptions.hidden=systemOptions.disabled=single;
+    submit.disabled=single?!calendar.value:![...optionsInputs].some(input=>input.checked);
     passwords.hidden=!encryption.checked;
     for(const input of passwords.querySelectorAll('input')){
       input.required=encryption.checked;
@@ -1070,7 +1087,7 @@ function createBackupDialog(){
     }
   }
   for(const input of optionsInputs)input.onchange=update;
-  encryption.onchange=update;update();
+  mode.onchange=calendar.onchange=encryption.onchange=update;update();
 }
 
 function restoreBackupDialog(record=null){
@@ -1080,21 +1097,28 @@ function restoreBackupDialog(record=null){
     <div class="backup-restore-summary" id="backupRestoreScope" aria-live="polite"></div>
     <label id="backupRestorePassword">备份密码<input type="password" name="password" maxlength="200" autocomplete="off"></label>
     <label>当前登录密码<input type="password" name="currentPassword" required autocomplete="current-password"></label>
-    <label class="backup-choice backup-confirm"><input type="checkbox" name="confirm" required><span><strong>确认覆盖所列数据</strong><small>系统会先保存一份加密的安全备份，恢复后需重新登录。</small></span></label>
+    <label class="backup-choice backup-confirm"><input type="checkbox" name="confirm" required><span><strong>确认覆盖所列数据</strong><small id="backupRestoreNotice"></small></span></label>
   </div>`,async fields=>{
     if(!record&&!importedFile)throw new Error('请先选择有效的班序备份文件');
-    await api('backups/restore',{name:record?.name,file:importedFile,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
-    showLogin();
+    const result=await api('backups/restore',{name:record?.name,file:importedFile,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
+    if(!result.calendarData)showLogin();
+    else if(result.calendarData.calendar.id===activeCalendarId)adoptCalendar(result.calendarData);
   },null,'确认恢复');
   const scope=$('#backupRestoreScope'),password=$('#backupRestorePassword'),submit=$('#modalForm [type=submit]');
   const input=$('#backupRestoreFile');
   function update(file){
-    scope.textContent=file?'将覆盖：'+backupScopeText(file.sections):'选择文件后显示将被覆盖的数据。';
+    const target=file?.calendar&&data.calendars.find(calendar=>calendar.canEdit&&calendar.id===file.calendar.id);
+    const unavailable=file?.calendar&&!target;
+    scope.textContent=target?'只覆盖「'+target.name+'」的日历数据。':
+      unavailable?'找不到可编辑的原日历「'+file.calendar.name+'」。':
+      file?'将覆盖：'+backupScopeText(file):'选择文件后显示将被覆盖的数据。';
+    $('#backupRestoreNotice').textContent=file?.calendar?'恢复前会为该日历保存一份加密的安全备份。':'系统会先保存一份加密的安全备份，恢复后需重新登录。';
+    $('#modalForm input[name=confirm]').checked=false;
     password.hidden=!file?.encrypted;
     const passwordInput=password.querySelector('input');
     passwordInput.required=!!file?.encrypted;
     passwordInput.disabled=!file?.encrypted;
-    submit.disabled=!file;
+    submit.disabled=!file||!!unavailable;
     submit.classList.remove('primary');
     submit.classList.add('danger');
   }
@@ -1107,9 +1131,10 @@ function restoreBackupDialog(record=null){
       const parsed=JSON.parse(await file.text());
       if(!scope.isConnected||input.files[0]!==file)return;
       const sections=parsed?.version===1?Object.keys(backupAreas):parsed?.sections;
-      if(parsed?.format!=='banxu-schedule-backup'||![1,2].includes(parsed.version)||
-         typeof parsed.encrypted!=='boolean'||!validBackupSections(sections))throw new Error();
-      importedFile=parsed;update({sections,encrypted:parsed.encrypted});
+      const calendar=parsed?.version===3?parsed.calendar:undefined;
+      if(parsed?.format!=='banxu-schedule-backup'||![1,2,3].includes(parsed.version)||
+         typeof parsed.encrypted!=='boolean'||!(parsed.version===3?validBackupCalendar(calendar):validBackupSections(sections)))throw new Error();
+      importedFile=parsed;update({sections,calendar,encrypted:parsed.encrypted});
     } catch {
       if(scope.isConnected&&input.files[0]===file)$('#modalError').textContent='无法读取有效的班序备份文件';
     }
@@ -1146,11 +1171,11 @@ async function loadBackupHistory(history){
       retention.onclick=()=>backupRetentionDialog(result.retentionDays);
     }
     const rows=result.files.map(file=>{
-      if(file.damaged||(file.sections!==undefined&&!validBackupSections(file.sections)))return `<li class="backup-row"><div class="backup-row-details"><strong>${esc(file.name)}</strong><small>文件无法读取</small></div><span class="badge gray">不可用</span></li>`;
+      if(file.damaged||(file.calendar!==undefined&&!validBackupCalendar(file.calendar))||(file.sections!==undefined&&!validBackupSections(file.sections)))return `<li class="backup-row"><div class="backup-row-details"><strong>${esc(file.name)}</strong><small>文件无法读取</small></div><span class="badge gray">不可用</span></li>`;
       const created=new Date(file.createdAt);
       return `<li class="backup-row">
         <div class="backup-row-details"><time datetime="${esc(file.createdAt)}">${esc(created.toLocaleString('zh-CN'))}</time><small>${esc(file.name)}</small></div>
-        <div class="backup-row-scope"><span>${esc(backupScopeText(file.sections))}</span><small>${backupSize(file.size)}</small></div>
+        <div class="backup-row-scope"><span>${esc(backupScopeText(file))}</span><small>${backupSize(file.size)}</small></div>
         <span class="badge ${file.encrypted?'green':'gray'}">${file.encrypted?'已加密':'未加密'}</span>
         <div class="backup-row-actions"><a class="settings-download" href="${backupDownloadUrl(file.name)}" download="${esc(backupDownloadName(file.name))}" data-download-backup="${esc(file.name)}">下载</a><button class="secondary" data-restore="${esc(file.name)}">恢复</button></div>
       </li>`;

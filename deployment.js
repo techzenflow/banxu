@@ -158,31 +158,39 @@ function selectBackupSections(sections) {
   return backupSections.filter(section => sections.includes(section));
 }
 
-function backupFileSections(file) {
+function backupCalendar({id, name} = {}) {
+  if (typeof id !== 'string' || !/^(team|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id) ||
+      typeof name !== 'string' || !name.trim() || name.length > 40) throw new Error('备份日历信息无效');
+  return {id, name};
+}
+
+function backupFileScope(file) {
   if (file?.format !== 'banxu-schedule-backup' || typeof file.encrypted !== 'boolean') throw new Error('不支持的备份格式');
-  if (file.version === 1) return backupSections;
-  if (file.version === 2) return selectBackupSections(file.sections);
+  if (file.version === 1) return {sections:backupSections};
+  if (file.version === 2) return {sections:selectBackupSections(file.sections)};
+  if (file.version === 3) return {calendar:backupCalendar(file.calendar ?? {})};
   throw new Error('不支持的备份格式');
 }
 
-function encodeBackup(data,password='',sections=null) {
+function encodeBackup(data,password='',sections=null,calendar=null) {
   if(typeof password!=='string'||password.length>200)throw new Error('备份密码不能超过200字符');
-  const envelope={format:'banxu-schedule-backup',version:sections?2:1,createdAt:new Date().toISOString(),encrypted:!!password};
+  const envelope={format:'banxu-schedule-backup',version:calendar?3:sections?2:1,createdAt:new Date().toISOString(),encrypted:!!password};
   if (sections) envelope.sections = selectBackupSections(sections);
+  if (calendar) envelope.calendar = backupCalendar(calendar);
   if(!password)return {...envelope,data};
   const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),key=crypto.scryptSync(password,salt,32);
   const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
-  if (sections) cipher.setAAD(Buffer.from(JSON.stringify(envelope.sections)));
+  if (envelope.calendar || envelope.sections) cipher.setAAD(Buffer.from(JSON.stringify(envelope.calendar ?? envelope.sections)));
   const content=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
   return {...envelope,salt:salt.toString('hex'),iv:iv.toString('hex'),tag:cipher.getAuthTag().toString('hex'),content:content.toString('base64')};
 }
 function decodeBackup(file,password='') {
-  const sections = backupFileSections(file);
+  const {sections,calendar} = backupFileScope(file);
   if(!file.encrypted)return file.data;
   if(!password||typeof password!=='string'||password.length>200)throw new Error('请输入备份密码');
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm',crypto.scryptSync(password,Buffer.from(file.salt,'hex'),32),Buffer.from(file.iv,'hex'));
-    if (file.version === 2) decipher.setAAD(Buffer.from(JSON.stringify(sections)));
+    if (file.version !== 1) decipher.setAAD(Buffer.from(JSON.stringify(calendar ?? sections)));
     decipher.setAuthTag(Buffer.from(file.tag,'hex'));
     return JSON.parse(Buffer.concat([decipher.update(Buffer.from(file.content,'base64')),decipher.final()]).toString('utf8'));
   } catch { throw new Error('备份密码错误或文件已损坏'); }
@@ -225,7 +233,15 @@ function validateRestore(data){
 function restoreBackup(file, password, current) {
   const data = decodeBackup(file, password);
   if (file.version === 1) return validateRestore(data);
-  const sections = backupFileSections(file);
+  const {sections,calendar} = backupFileScope(file);
+  if (calendar) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('日历备份内容无效');
+    const schedule = scheduleData(data);
+    if (calendar.id === 'team') return validateRestore(structuredClone({...current,...schedule}));
+    if (!current.calendars.some(item => item.id === calendar.id)) throw new Error('原日历已不存在，无法恢复此备份');
+    const calendars = current.calendars.map(item => item.id === calendar.id ? {...item,data:schedule} : item);
+    return validateRestore(structuredClone({...current,calendars}));
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== sections.length ||
       sections.some(section => !Object.hasOwn(data, section))) throw new Error('备份内容与所选范围不符');
 
@@ -246,12 +262,13 @@ function restoreBackup(file, password, current) {
   return validateRestore(structuredClone(next));
 }
 
-function createSnapshot(root,data,password='',sections=backupSections){
+function createSnapshot(root,data,password='',sections=backupSections,calendar=null){
   const dir=path.join(root,'snapshots');fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  const selected = selectBackupSections(sections);
-  const partial = selected.length < backupSections.length;
-  const content = partial ? Object.fromEntries(selected.map(section => [section, section === 'team' ? scheduleData(data) : data[section]])) : data;
-  const file=encodeBackup(content,password,partial?selected:null);
+  const selected = calendar ? null : selectBackupSections(sections);
+  const partial = selected && selected.length < backupSections.length;
+  const content = calendar ? scheduleData(calendar.data) :
+    partial ? Object.fromEntries(selected.map(section => [section, section === 'team' ? scheduleData(data) : data[section]])) : data;
+  const file=encodeBackup(content,password,partial?selected:null,calendar);
   const name='banxu-'+file.createdAt.replace(/[:.]/g,'-')+'-'+crypto.randomBytes(4).toString('hex')+'.json';
   fs.writeFileSync(path.join(dir,name),JSON.stringify(file),{flag:'wx',mode:0o600});return name;
 }
@@ -267,7 +284,7 @@ function listSnapshots(root, requestedPage) {
     try {
       const filePath = snapshotPath(root,name);
       const file = JSON.parse(fs.readFileSync(filePath,'utf8'));
-      return {name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(filePath).size,sections:backupFileSections(file)};
+      return {name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(filePath).size,...backupFileScope(file)};
     } catch { return {name, damaged:true}; }
   });
   return {files,page,pageSize:backupPageSize,total:names.length};

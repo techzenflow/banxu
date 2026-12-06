@@ -199,6 +199,15 @@ const server=http.createServer(async(req,res)=>{
       }
       if(p==='/api/backups/create'){
         try {
+          if (Object.hasOwn(b,'calendarId')) {
+            if (b.sections !== undefined) return json(res,400,{error:'请选择单个日历或系统数据'});
+            const calendar = typeof b.calendarId==='string' && scopeFor(account,b.calendarId);
+            if (!calendar?.canEdit) return json(res,404,{error:'日历不存在或无编辑权限'});
+            audit.calendarId = calendar.id;
+            const name = deployment.createSnapshot(root,db,b.password??'',undefined,calendar);
+            audit.snapshot = name;
+            return json(res,200,{name});
+          }
           const sections = deployment.selectBackupSections(b.sections);
           audit.sections = sections;
           const name = deployment.createSnapshot(root,db,b.password??'',sections);
@@ -214,8 +223,18 @@ const server=http.createServer(async(req,res)=>{
         try{
           const file=b.name?JSON.parse(fs.readFileSync(deployment.snapshotPath(root,b.name),'utf8')):b.file;
           if (b.name) audit.snapshot = b.name;
+          let calendar = null;
+          if (file?.version === 3) {
+            calendar = typeof file.calendar?.id==='string' && scopeFor(account,file.calendar.id);
+            if (!calendar?.canEdit) return json(res,404,{error:'原日历不存在或无编辑权限'});
+            audit.calendarId = calendar.id;
+          }
           const next=deployment.restoreBackup(file,b.password??'',db);
-          deployment.createSnapshot(root,db,b.password||b.currentPassword);save(next);db=next;sessions.clear();return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});
+          deployment.createSnapshot(root,db,b.password||b.currentPassword,undefined,calendar);
+          save(next);db=next;
+          if (calendar) return json(res,200,{ok:true,calendarData:publicData(account,calendar.id)});
+          sessions.clear();
+          return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});
         }catch(error){return json(res,400,{error:error.message});}
       }
       return json(res,404,{error:'未找到备份接口'});
