@@ -138,7 +138,6 @@ document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
 });
 function pageAccessError(p){
   if(p==='audit'&&!isSystemOwner())return '仅系统所有者可访问';
-  if(p==='backups'&&!canManageBackups())return '没有可备份或恢复的日历';
   if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p)))return '当前日历只有查看权限';
   return '';
 }
@@ -870,7 +869,7 @@ function calendars(){const all=data.calendars||[],own=all.filter(c=>c.kind==='pr
  $('#content').innerHTML=heading('我的日历','创建独立日历，或与指定成员共享团队日历。','<button class="primary" id="createCalendar">＋ 新建日历</button>')+`<div class="calendar-info"><div class="calendar-info-icon">🔒</div><div><b>日历数据相互独立</b><p>私有日历仅自己可见；自建团队日历只有创建者和选定成员可访问。</p></div></div><div class="calendar-section-title">我的私有日历 <span>${own.length}</span></div><div class="calendar-card-grid">${own.map(item).join('')}<button class="calendar-card new-calendar-card" id="newPrivateCalendar"><span>＋</span><b>创建个人日历</b><small>从空白日历开始安排自己的日程</small></button></div><div class="calendar-section-title">团队日历 <span>${teams.length}</span></div><div class="calendar-card-grid">${teams.map(item).join('')}${isAdmin()?'<button class="calendar-card new-calendar-card" id="newTeamCalendar"><span>＋</span><b>创建团队日历</b><small>选择要共享的成员及权限</small></button>':''}</div>`;
  $('#createCalendar').onclick=$('#newPrivateCalendar').onclick=()=>calendarDialog();if(isAdmin())$('#newTeamCalendar').onclick=()=>teamCalendarDialog();document.querySelectorAll('[data-open-calendar]').forEach(b=>b.onclick=()=>switchCalendar(b.dataset.openCalendar));document.querySelectorAll('[data-rename-calendar]').forEach(b=>b.onclick=()=>calendarDialog(all.find(c=>c.id===b.dataset.renameCalendar)));document.querySelectorAll('[data-share-calendar]').forEach(b=>b.onclick=()=>teamCalendarDialog(all.find(c=>c.id===b.dataset.shareCalendar)));
 }
-function calendarDialog(calendar=null){const editing=!!calendar;modal(editing?'重命名日历':'新建个人日历',`<label>日历名称<input name="name" value="${esc(calendar?.name||'')}" required maxlength="40" placeholder="例如：个人值班、项目A排班"></label>${editing?'':'<label class="calendar-self-check"><input type="checkbox" name="includeSelf" checked>将我的姓名加入人员名单</label>'}<div class="hint">${editing?'此操作只修改名称，不影响日历中的排班数据。':'将创建一个独立的空白日历。只有当前账号可以访问。'}</div>`,async b=>{const result=await api('calendars',{action:editing?'rename':'create',id:calendar?.id,name:b.name,includeSelf:b.includeSelf==='on'});if(editing){data=result;updateAccountHeader();}else{adoptCalendar(result);go('calendar');}});}
+function calendarDialog(calendar=null,afterCreate='calendar'){const editing=!!calendar;modal(editing?'重命名日历':'新建个人日历',`<label>日历名称<input name="name" value="${esc(calendar?.name||'')}" required maxlength="40" placeholder="例如：个人值班、项目A排班"></label>${editing?'':'<label class="calendar-self-check"><input type="checkbox" name="includeSelf" checked>将我的姓名加入人员名单</label>'}<div class="hint">${editing?'此操作只修改名称，不影响日历中的排班数据。':'将创建一个独立的空白日历。只有当前账号可以访问。'}</div>`,async b=>{const result=await api('calendars',{action:editing?'rename':'create',id:calendar?.id,name:b.name,includeSelf:b.includeSelf==='on'});if(editing){data=result;updateAccountHeader();}else{adoptCalendar(result);go(afterCreate);}});}
 function teamCalendarDialog(calendar=null){const members=calendar?.members||[],accounts=(data.accounts||[]).filter(a=>a.id!==data.account.id&&a.active);modal(calendar?'管理团队日历共享':'新建团队日历',`<label>日历名称<input name="name" value="${esc(calendar?.name||'')}" required maxlength="40" placeholder="例如：一组排班"></label>${calendar?'':'<label class="calendar-self-check"><input type="checkbox" name="includeSelf" checked>将我的姓名加入人员名单</label>'}<div class="team-member-list"><b>共享成员及权限</b><p class="muted-text">选择仅查看或可编辑；未共享的账号不能访问。</p>${accounts.map(a=>`<div class="team-member-row"><div><b>${esc(a.name)}</b><small>${esc(a.username)}</small></div><select name="member_${esc(a.id)}" aria-label="${esc(a.name)}共享权限">${options([{id:'',name:'不共享'},{id:'view',name:'仅查看'},{id:'edit',name:'可编辑'}],members.find(m=>m.accountId===a.id)?.role||'')}</select></div>`).join('')||'<p class="empty">暂无其他已启用账号，请先在账号管理中添加成员。</p>'}</div>`,async b=>{const selected=accounts.filter(a=>['view','edit'].includes(b['member_'+a.id])).map(a=>({accountId:a.id,role:b['member_'+a.id]}));const result=await api('calendars',{action:calendar?'share':'create',kind:'team',id:calendar?.id,name:b.name,includeSelf:b.includeSelf==='on',members:selected});if(calendar){data=result;updateAccountHeader();}else{adoptCalendar(result);go('calendar');}});}
 function accounts(){
  const all=data.accounts||[],account=data.account,rows=items=>items.map(a=>{const canManage=!a.owner||a.id===account.id,canChangeOther=canManage&&a.id!==account.id;return `<tr><td><div class="account-cell"><span class="account-mini-avatar ${a.role==='admin'?'blue':'gray'}">${esc(a.name.slice(0,1)||'用')}</span><div><b>${esc(a.name)}</b><small>${esc(a.username)}${a.id===account.id?' · 当前账号':''}</small></div></div></td><td><span class="badge ${a.role==='admin'?'blue':'gray'}">${roleName(a.role)}</span>${a.owner?'<small class="account-owner">系统所有者</small>':''}</td><td><span class="badge ${a.active?'green':'gray'}">${a.active?'启用中':'已停用'}</span></td><td>${esc(formatTime(a.createdAt))}</td><td>${esc(formatTime(a.lastLoginAt))}</td><td class="account-actions">${canManage?`<button class="text-button" data-account-action="edit" data-id="${esc(a.id)}">编辑</button>`:''}${canChangeOther?`<button class="text-button" data-account-action="reset" data-id="${esc(a.id)}">重置密码</button><button class="text-button ${a.active?'account-disable':''}" data-account-action="status" data-id="${esc(a.id)}">${a.active?'停用':'启用'}</button>`:''}${!canManage?'—':''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="empty">未找到匹配账号</td></tr>';
@@ -982,7 +981,7 @@ function settings(){
           <button class="secondary" id="manageCalendars">我的日历</button>
         </div>
       </section>
-      ${canManageBackups()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsBackupTitle"><div><h2 id="settingsBackupTitle">数据备份</h2><p>选择备份范围、查看历史记录或恢复备份。</p></div><button class="secondary" id="openBackups">管理备份 <span aria-hidden="true">›</span></button></section>':''}
+      <section class="settings-panel settings-wide settings-split" aria-labelledby="settingsBackupTitle"><div><h2 id="settingsBackupTitle">数据备份</h2><p>备份可编辑的日历，或从历史记录与备份文件恢复。</p></div><button class="secondary" id="openBackups">管理备份 <span aria-hidden="true">›</span></button></section>
       ${isSystemOwner()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsAuditTitle"><div><h2 id="settingsAuditTitle">审计日志</h2><p>查看登录、排班变更和备份操作记录。</p></div><button class="secondary" id="openAudit">查看日志 <span aria-hidden="true">›</span></button></section>':''}
       ${editable?`<section class="settings-panel settings-wide settings-danger" aria-labelledby="settingsClearTitle">
         <div class="settings-split">
@@ -1001,7 +1000,7 @@ function settings(){
     $('#clear').onclick=()=>clearMonthDialog();
     $('#clearAllCalendar').onclick=()=>clearCalendarDialog();
   }
-  if(canManageBackups())$('#openBackups').onclick=()=>go('backups');
+  $('#openBackups').onclick=()=>go('backups');
   if(isSystemOwner())$('#openAudit').onclick=()=>go('audit');
 }
 function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,shift(e.shiftId).name,shift(e.shiftId).start,shift(e.shiftId).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
@@ -1210,12 +1209,23 @@ async function loadBackupHistory(history){
 }
 
 function backups(){
+  const available=canManageBackups();
+  const disabled=available?'':'disabled aria-describedby="backupAvailability"';
   $('#content').innerHTML=`<div class="backup-screen">
     <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
-    ${heading('数据备份','创建后自动下载，也可以从历史备份或本地文件恢复。',`<div class="backup-actions">${isSystemOwner()?'<button class="secondary" id="backupRetention" disabled>保留设置</button>':''}<button class="secondary" id="restoreFile">从文件恢复</button><button class="primary" id="createBackup">创建备份</button></div>`)}
-    <section id="backupHistory" class="backup-history" aria-label="历史备份"></section>
+    ${heading('数据备份','创建后自动下载，也可以从历史备份或本地文件恢复。',`<div class="backup-actions">${isSystemOwner()?'<button class="secondary" id="backupRetention" disabled>保留设置</button>':''}<button class="secondary" id="restoreFile" ${disabled}>从文件恢复</button><button class="primary" id="createBackup" ${disabled}>创建备份</button></div>`)}
+    ${available?'<section id="backupHistory" class="backup-history" aria-label="历史备份"></section>':
+      `<section class="settings-panel settings-split" aria-labelledby="backupAvailabilityTitle">
+        <div><h2 id="backupAvailabilityTitle">没有可编辑的日历</h2>
+          <p id="backupAvailability">当前可访问的日历均为只读。你可以新建个人日历，或请共享日历的创建者授予编辑权限。</p></div>
+        <button class="secondary" id="newCalendarForBackup">新建个人日历</button>
+      </section>`}
   </div>`;
   $('#backToSettings').onclick=()=>go('settings');
+  if(!available){
+    $('#newCalendarForBackup').onclick=()=>calendarDialog(null,'backups');
+    return;
+  }
   $('#createBackup').onclick=createBackupDialog;
   $('#restoreFile').onclick=()=>restoreBackupDialog();
   loadBackupHistory($('#backupHistory'));

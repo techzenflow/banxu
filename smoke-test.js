@@ -288,6 +288,13 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const schedulerCreate=await request('accounts',{action:'create',username:'scheduler',name:'排班负责人',role:'admin',password:'Scheduler@123'});assert.equal(schedulerCreate.status,200);const scheduler=schedulerCreate.body.accounts.find(a=>a.username==='scheduler');assert.ok(scheduler);
     cookie='';const viewerLogin=await request('login',{username:'viewer01',password:'Viewer@123'});assert.equal(viewerLogin.status,200);assert.equal(viewerLogin.body.account.role,'viewer');assert.equal('accounts' in viewerLogin.body,false);assert.ok(viewerLogin.body.entries.length);const viewerCookie=cookie;
     assert.equal(viewerLogin.body.smartExclusions.length,0);assert.equal('exclusions' in viewerLogin.body.smartMonths['2034-09'],false);
+    context.viewerFixture=viewerLogin.body;
+    const readOnlyBackupUI=vm.runInContext(`data=viewerFixture;settings();const settingsHtml=$('#content').innerHTML;backups();({settingsHtml,backupHtml:$('#content').innerHTML,accessError:pageAccessError('backups')})`,context);
+    assert.equal(readOnlyBackupUI.accessError,'');
+    assert.match(readOnlyBackupUI.settingsHtml,/id="openBackups"/);
+    assert.match(readOnlyBackupUI.backupHtml,/id="createBackup" disabled/);
+    assert.match(readOnlyBackupUI.backupHtml,/id="restoreFile" disabled/);
+    assert.match(readOnlyBackupUI.backupHtml,/id="newCalendarForBackup"/);
     assert.deepEqual((await request('backups')).body.files,[]);
     assert.equal((await request('backups/create',{calendarId:'team'})).status,404);
     assert.equal((await request('backups/create',{sections:['accounts']})).status,403);
