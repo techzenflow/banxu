@@ -253,16 +253,17 @@ function validateRestore(data){
   for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
   return data;
 }
-function restoreBackup(file, password, current) {
+function restoreBackup(file, password, current, targetCalendarId) {
   const data = decodeBackup(file, password);
   if (file.version === 1) return validateRestore(data);
   const {sections,calendar} = backupFileScope(file);
   if (calendar) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('日历备份内容无效');
     const schedule = scheduleData(data);
-    if (calendar.id === 'team') return validateRestore(structuredClone({...current,...schedule}));
-    if (!current.calendars.some(item => item.id === calendar.id)) throw new Error('原日历已不存在，无法恢复此备份');
-    const calendars = current.calendars.map(item => item.id === calendar.id ? {...item,data:schedule} : item);
+    const target = targetCalendarId ?? calendar.id;
+    if (target === 'team') return validateRestore(structuredClone({...current,...schedule}));
+    if (!current.calendars.some(item => item.id === target)) throw new Error('目标日历已不存在，无法恢复此备份');
+    const calendars = current.calendars.map(item => item.id === target ? {...item,data:schedule} : item);
     return validateRestore(structuredClone({...current,calendars}));
   }
   if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== sections.length ||

@@ -240,17 +240,20 @@ const server=http.createServer(async(req,res)=>{
           const file=b.name?JSON.parse(fs.readFileSync(deployment.snapshotPath(root,b.name),'utf8')):b.file;
           let calendar = null;
           const calendarId=deployment.snapshotCalendarId(file);
+          if (b.targetCalendarId!==undefined&&(b.name||!calendarId||typeof b.targetCalendarId!=='string'||!b.targetCalendarId)) {
+            return json(res,400,{error:'只有从文件恢复单日历备份时才可选择目标日历'});
+          }
           if (!systemOwner&&!calendarId)return json(res,404,{error:'备份不存在或不属于可编辑日历'});
           if (calendarId) {
-            calendar = scopeFor(account,calendarId);
-            if (!calendar?.canEdit) return json(res,404,{error:'原日历不存在或无编辑权限'});
+            calendar = scopeFor(account,b.targetCalendarId??calendarId);
+            if (!calendar?.canEdit) return json(res,404,{error:'目标日历不存在或无编辑权限'});
             if (!systemOwner&&!b.name&&!deployment.verifyCalendarBackup(root,file)) {
               return json(res,400,{error:'备份签名无效。请使用从本系统下载的原始日历备份文件'});
             }
             audit.calendarId = calendar.id;
           }
           if (b.name) audit.snapshot = b.name;
-          const next=deployment.restoreBackup(file,b.password??'',db);
+          const next=deployment.restoreBackup(file,b.password??'',db,calendar?.id);
           deployment.createSnapshot(root,db,b.password||b.currentPassword,undefined,calendar);
           save(next);db=next;
           if (calendar) return json(res,200,{ok:true,calendarData:publicData(account,calendar.id)});

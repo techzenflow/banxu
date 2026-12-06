@@ -413,6 +413,9 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.deepEqual(calendarFile.calendar,calendarMeta);
     const calendarRecord=(await request('backups')).body.files.find(file=>file.name===calendarBackup.body.name);
     assert.deepEqual(calendarRecord.calendar,calendarMeta);
+    const adminDownload=await request('backups/download?name='+calendarBackup.body.name);
+    assert.equal(adminDownload.status,200);
+    assert.match(adminDownload.body.signature,/^[a-f0-9]{64}$/);
     const {decodeBackup}=require('./deployment');
     const calendarContents=decodeBackup(calendarFile,calendarPassword);
     assert.deepEqual(calendarContents.notes,{'2034-07-01':'团队独立备注'});
@@ -440,6 +443,17 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal((await request('backups/download?name='+calendarBackup.body.name)).status,404);
     assert.equal((await request('backups/restore',{...restoreViewer,name:calendarBackup.body.name,password:calendarPassword})).status,404);
     assert.ok((await request('backups')).body.files.every(file=>file.calendar.id!==sharedId));
+    const transfer={...restoreViewer,file:adminDownload.body,password:calendarPassword};
+    assert.equal((await request('backups/restore',transfer)).status,404);
+    assert.equal((await request('backups/restore',{...transfer,targetCalendarId:'team'})).status,404);
+    assert.equal((await request('backups/restore',{...restoreViewer,name:calendarBackup.body.name,password:calendarPassword,targetCalendarId:personalId})).status,400);
+    assert.equal((await request('backups/restore',{...transfer,file:calendarFile,targetCalendarId:personalId})).status,400);
+    const beforeTransfer=readDatabase();
+    const transferred=await request('backups/restore',{...transfer,targetCalendarId:personalId});
+    assert.equal(transferred.status,200,JSON.stringify(transferred.body));
+    assert.equal(transferred.body.calendarData.calendar.id,personalId);
+    assert.deepEqual(readDatabase(),{...beforeTransfer,calendars:beforeTransfer.calendars.map(item=>item.id===personalId?{...item,data:calendarContents}:item)});
+    assert.equal((await request('backups/restore',{...restoreViewer,name:viewerBackup.body.name})).status,200);
     cookie=ownerCookie;assert.equal((await request('calendars',{action:'share',id:sharedId,name:'一组团队日历',members:[]})).status,200);cookie=viewerCookie;assert.equal((await request('data',undefined,sharedId)).status,404);assert.ok(!(await request('data')).body.calendars.some(c=>c.id===sharedId));
     assert.equal((await request('password',{old:'Viewer@123',password:'Viewer@456'})).status,200);assert.equal((await request('data')).status,200);
     cookie=ownerCookie;assert.equal((await request('data')).status,200);assert.equal((await request('accounts',{action:'status',id:owner.id,active:false})).status,400);assert.equal((await request('accounts',{action:'update',id:owner.id,role:'viewer',name:'管理员'})).status,400);assert.equal((await request('accounts',{action:'status',id:viewer.id,active:false})).status,200);

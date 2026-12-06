@@ -1094,25 +1094,32 @@ function createBackupDialog(){
 
 function restoreBackupDialog(record=null){
   let importedFile=null;
-  modal('恢复系统备份',`<div class="backup-form">
+  modal('恢复备份',`<div class="backup-form">
     ${record?'':'<label>选择备份文件<input id="backupRestoreFile" type="file" accept=".json,application/json" required></label>'}
+    ${record?'':'<label id="backupRestoreTargetField" hidden>恢复到<select id="backupRestoreTarget" name="targetCalendarId" required disabled></select></label>'}
     <div class="backup-restore-summary" id="backupRestoreScope" aria-live="polite"></div>
     <label id="backupRestorePassword">备份密码<input type="password" name="password" maxlength="200" autocomplete="off"></label>
     <label>当前登录密码<input type="password" name="currentPassword" required autocomplete="current-password"></label>
     <label class="backup-choice backup-confirm"><input type="checkbox" name="confirm" required><span><strong>确认覆盖所列数据</strong><small id="backupRestoreNotice"></small></span></label>
   </div>`,async fields=>{
     if(!record&&!importedFile)throw new Error('请先选择有效的班序备份文件');
-    const result=await api('backups/restore',{name:record?.name,file:importedFile,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
+    const result=await api('backups/restore',{name:record?.name,file:importedFile,targetCalendarId:fields.targetCalendarId,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
     if(!result.calendarData)showLogin();
     else if(result.calendarData.calendar.id===activeCalendarId)adoptCalendar(result.calendarData);
   },null,'确认恢复');
   const scope=$('#backupRestoreScope'),password=$('#backupRestorePassword'),submit=$('#modalForm [type=submit]');
   const input=$('#backupRestoreFile');
-  function update(file){
-    const target=file?.calendar&&data.calendars.find(calendar=>calendar.canEdit&&calendar.id===file.calendar.id);
-    const unavailable=file?.calendar&&!target;
-    scope.textContent=target?'只覆盖「'+target.name+'」的日历数据。':
-      unavailable?'找不到可编辑的原日历「'+file.calendar.name+'」。':
+  const targetSelect=$('#backupRestoreTarget'),editableCalendars=backupCalendars();
+  function update(file,resetTarget=true){
+    const source=file?.calendar;
+    if(targetSelect&&resetTarget){
+      $('#backupRestoreTargetField').hidden=targetSelect.disabled=!source;
+      if(source)targetSelect.innerHTML=options(editableCalendars,source.id,'请选择要覆盖的日历');
+    }
+    const targetId=targetSelect?targetSelect.value:source?.id;
+    const target=source&&editableCalendars.find(calendar=>calendar.id===targetId);
+    scope.textContent=target?`${target.id===source.id?'':'备份来源为「'+source.name+'」。'}只覆盖「${target.name}」的日历数据。`:
+      source?`备份来源为「${source.name}」。${targetSelect?'请选择有编辑权限的恢复目标。':'原日历不存在或无编辑权限。'}`:
       file?'将覆盖：'+backupScopeText(file):'选择文件后显示将被覆盖的数据。';
     $('#backupRestoreNotice').textContent=file?.calendar?'恢复前会为该日历保存一份加密的安全备份。':'系统会先保存一份加密的安全备份，恢复后需重新登录。';
     $('#modalForm input[name=confirm]').checked=false;
@@ -1120,11 +1127,12 @@ function restoreBackupDialog(record=null){
     const passwordInput=password.querySelector('input');
     passwordInput.required=!!file?.encrypted;
     passwordInput.disabled=!file?.encrypted;
-    submit.disabled=!file||!!unavailable;
+    submit.disabled=!file||!!source&&!target;
     submit.classList.remove('primary');
     submit.classList.add('danger');
   }
   update(record);
+  if(targetSelect)targetSelect.onchange=()=>update(importedFile,false);
   if(input)input.onchange=async()=>{
     const file=input.files[0];
     importedFile=null;update(null);$('#modalError').textContent='';
