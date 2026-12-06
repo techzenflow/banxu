@@ -178,20 +178,34 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,{...result,enabled:settings.audit,events:result.events.map(event=>({...event,username:accounts.get(event.accountId)??null}))});
     }
     if(p.startsWith('/api/backups')){
-      if(account.role!=='admin'||!account.owner)return json(res,403,{error:'仅系统所有者可管理系统备份'});
+      let systemOwner=account.role==='admin'&&account.owner;
       if(p==='/api/backups'&&req.method==='GET'){
         const page = Number(url.searchParams.get('page') ?? 1);
         if (!Number.isSafeInteger(page) || page < 1) return json(res,400,{error:'备份页码无效'});
-        return json(res,200,{...deployment.listSnapshots(root,page),retentionDays:backupRetentionDays});
+        const calendarIds=systemOwner?null:new Set(availableCalendars(account).filter(calendar=>calendar.canEdit).map(calendar=>calendar.id));
+        return json(res,200,{...deployment.listSnapshots(root,page,calendarIds),...(systemOwner?{retentionDays:backupRetentionDays}:{})});
       }
       if(p==='/api/backups/download'&&req.method==='GET'){
-        const name=url.searchParams.get('name'),file=deployment.snapshotPath(root,name);audit.snapshot=name;if(!fs.existsSync(file))return json(res,404,{error:'备份不存在'});
+        const name=url.searchParams.get('name'),filePath=deployment.snapshotPath(root,name);
+        if(!fs.existsSync(filePath))return json(res,404,{error:'备份不存在'});
+        let content=fs.readFileSync(filePath),file;
+        try { file=JSON.parse(content); } catch {}
+        const calendarId=deployment.snapshotCalendarId(file);
+        if(!systemOwner&&(!calendarId||!scopeFor(account,calendarId)?.canEdit))return json(res,404,{error:'备份不存在'});
+        audit.snapshot=name;
+        if(calendarId){
+          audit.calendarId=calendarId;
+          content=JSON.stringify({...file,signature:deployment.calendarBackupSignature(root,file)});
+        }
         const downloadName=name.startsWith('banxu-')?name:'banxu-'+name;
-        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':`attachment; filename="${downloadName}"`});return res.end(fs.readFileSync(file));
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':`attachment; filename="${downloadName}"`});return res.end(content);
       }
       if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
-      const b=await read(req,32e6);account=currentAccount(t);if(!account?.owner||account.role!=='admin')return json(res,403,{error:'权限不足'});
+      const b=await read(req,p==='/api/backups/restore'?32e6:2e6);
+      account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
+      systemOwner=account.role==='admin'&&account.owner;
       if(p==='/api/backups/settings'){
+        if(!systemOwner)return json(res,403,{error:'仅系统所有者可修改备份保留设置'});
         if(!deployment.validBackupRetention(b.retentionDays))return json(res,400,{error:'保留天数须为 0–3650 的整数'});
         deployment.saveBackupRetention(root,b.retentionDays);
         backupRetentionDays=b.retentionDays; audit.retentionDays=backupRetentionDays;
@@ -208,6 +222,7 @@ const server=http.createServer(async(req,res)=>{
             audit.snapshot = name;
             return json(res,200,{name});
           }
+          if(!systemOwner)return json(res,403,{error:'请选择有编辑权限的日历进行备份'});
           const sections = deployment.selectBackupSections(b.sections);
           audit.sections = sections;
           const name = deployment.createSnapshot(root,db,b.password??'',sections);
@@ -219,16 +234,22 @@ const server=http.createServer(async(req,res)=>{
         }
       }
       if(p==='/api/backups/restore'){
+        if(!systemOwner&&!b.name&&b.file?.version!==3)return json(res,403,{error:'仅系统所有者可恢复系统备份'});
         if(b.confirm!==true||!passwordMatches(account,b.currentPassword))return json(res,400,{error:'请确认恢复并输入当前登录密码'});
         try{
           const file=b.name?JSON.parse(fs.readFileSync(deployment.snapshotPath(root,b.name),'utf8')):b.file;
-          if (b.name) audit.snapshot = b.name;
           let calendar = null;
-          if (file?.version === 3) {
-            calendar = typeof file.calendar?.id==='string' && scopeFor(account,file.calendar.id);
+          const calendarId=deployment.snapshotCalendarId(file);
+          if (!systemOwner&&!calendarId)return json(res,404,{error:'备份不存在或不属于可编辑日历'});
+          if (calendarId) {
+            calendar = scopeFor(account,calendarId);
             if (!calendar?.canEdit) return json(res,404,{error:'原日历不存在或无编辑权限'});
+            if (!systemOwner&&!b.name&&!deployment.verifyCalendarBackup(root,file)) {
+              return json(res,400,{error:'备份签名无效。请使用从本系统下载的原始日历备份文件'});
+            }
             audit.calendarId = calendar.id;
           }
+          if (b.name) audit.snapshot = b.name;
           const next=deployment.restoreBackup(file,b.password??'',db);
           deployment.createSnapshot(root,db,b.password||b.currentPassword,undefined,calendar);
           save(next);db=next;

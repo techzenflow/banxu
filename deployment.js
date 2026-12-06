@@ -172,6 +172,29 @@ function backupFileScope(file) {
   throw new Error('不支持的备份格式');
 }
 
+function snapshotCalendarId(file){
+  try { return backupFileScope(file).calendar?.id; }
+  catch { return undefined; }
+}
+
+let signingKey;
+function calendarBackupSignature(root,file){
+  if (!signingKey || signingKey.root !== root) {
+    const keyPath=path.join(root,'backup-signing.key');
+    if (!fs.existsSync(keyPath)) fs.writeFileSync(keyPath,crypto.randomBytes(32),{flag:'wx',mode:0o600});
+    const key=fs.readFileSync(keyPath);
+    if (key.length !== 32) throw new Error('无法读取日历备份签名密钥');
+    signingKey={root,key};
+  }
+  const {signature,...content}=file;
+  return crypto.createHmac('sha256',signingKey.key).update(JSON.stringify(content)).digest('hex');
+}
+
+function verifyCalendarBackup(root,file){
+  if (typeof file.signature !== 'string' || !/^[a-f0-9]{64}$/.test(file.signature)) return false;
+  return crypto.timingSafeEqual(Buffer.from(file.signature,'hex'),Buffer.from(calendarBackupSignature(root,file),'hex'));
+}
+
 function encodeBackup(data,password='',sections=null,calendar=null) {
   if(typeof password!=='string'||password.length>200)throw new Error('备份密码不能超过200字符');
   const envelope={format:'banxu-schedule-backup',version:calendar?3:sections?2:1,createdAt:new Date().toISOString(),encrypted:!!password};
@@ -273,20 +296,22 @@ function createSnapshot(root,data,password='',sections=backupSections,calendar=n
   fs.writeFileSync(path.join(dir,name),JSON.stringify(file),{flag:'wx',mode:0o600});return name;
 }
 function snapshotPath(root,name){if(typeof name!=='string'||!backupName.test(name))throw new Error('无效备份文件名');return path.join(root,'snapshots',name);}
-function listSnapshots(root, requestedPage) {
+function listSnapshots(root, requestedPage, calendarIds=null) {
   const dir = path.join(root,'snapshots');
   const timestamp = name => name.replace(/^banxu-/,'');
   const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => backupName.test(name))
     .sort((a,b) => timestamp(b).localeCompare(timestamp(a))) : [];
-  const page = Math.max(1, Math.min(requestedPage || 1, Math.ceil(names.length / backupPageSize)));
-  const start = (page - 1) * backupPageSize;
-  const files = names.slice(start, start + backupPageSize).map(name => {
+  const describe=name=>{
     try {
       const filePath = snapshotPath(root,name);
       const file = JSON.parse(fs.readFileSync(filePath,'utf8'));
       return {name,createdAt:file.createdAt,encrypted:file.encrypted,size:fs.statSync(filePath).size,...backupFileScope(file)};
     } catch { return {name, damaged:true}; }
-  });
-  return {files,page,pageSize:backupPageSize,total:names.length};
+  };
+  const visible=calendarIds ? names.map(describe).filter(file=>calendarIds.has(file.calendar?.id)) : names;
+  const page = Math.max(1, Math.min(requestedPage || 1, Math.ceil(visible.length / backupPageSize)));
+  const start = (page - 1) * backupPageSize;
+  const pageItems=visible.slice(start,start+backupPageSize);
+  return {files:calendarIds?pageItems:pageItems.map(describe),page,pageSize:backupPageSize,total:visible.length};
 }
-module.exports = {config, generateAdminPassword, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};
+module.exports = {config, generateAdminPassword, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,snapshotCalendarId,calendarBackupSignature,verifyCalendarBackup,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};
