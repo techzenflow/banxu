@@ -33,7 +33,7 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw Object.assign(new Error(j.error||'请求失败'),{status:r.status});}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){closeMobileNavigation(false);closeSystemNavigation();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
+function showLogin(){closeMobileNavigation(false);hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view='month';calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go('calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
@@ -98,35 +98,7 @@ const mobileNavigation=$('#mobileNavigation');
 const sidebar=$('#app .sidebar');
 const mobileLayout=typeof window==='undefined'?null:window.matchMedia('(max-width:600px)');
 const desktopSettings=$('#desktopSettings');
-const systemNavigation=$('#systemNavigation');
-let systemNavigationOpen=false;
-
-function setSystemNavigation(open){
-  systemNavigationOpen=open;
-  desktopSettings.setAttribute('aria-expanded',String(open));
-}
-
-function closeSystemNavigation(returnFocus=false){
-  if(!systemNavigationOpen)return;
-  setSystemNavigation(false);
-  if(returnFocus)desktopSettings.focus();
-}
-
-if(typeof window!=='undefined'&&desktopSettings&&systemNavigation){
-  desktopSettings.onclick=()=>setSystemNavigation(!systemNavigationOpen);
-  document.addEventListener('pointerdown',event=>{
-    if(!desktopSettings.contains(event.target)&&!systemNavigation.contains(event.target))closeSystemNavigation();
-  });
-  document.addEventListener('focusin',event=>{
-    if(!desktopSettings.contains(event.target)&&!systemNavigation.contains(event.target))closeSystemNavigation();
-  });
-  document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&systemNavigationOpen){
-      event.preventDefault();
-      closeSystemNavigation(true);
-    }
-  });
-}
+if(desktopSettings)desktopSettings.onclick=()=>go('settings');
 
 function closeMobileNavigation(returnFocus=true){
   if(!mobileNavigation?.open)return;
@@ -154,14 +126,12 @@ if(mobileNavToggle&&mobileNavigation&&sidebar){
     if(event.target===mobileNavigation)closeMobileNavigation();
   };
   mobileLayout?.addEventListener('change',event=>{
-    if(event.matches)closeSystemNavigation();
-    else closeMobileNavigation(false);
+    if(!event.matches)closeMobileNavigation(false);
   });
 }
 
 document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
   closeMobileNavigation();
-  closeSystemNavigation(true);
   go(button.dataset.page);
 });
 function pageAccessError(p){
@@ -178,7 +148,10 @@ function go(p){
   if(p==='backups'&&page!=='backups')backupPage=1;
   if(p==='audit'&&page!=='audit'){auditDay='';auditCursors=[];}
   page=p;
-  desktopSettings?.classList.toggle('active',settingsPage||['holidays','accounts','settings'].includes(p));
+  const inSettings=settingsPage||['holidays','accounts','settings'].includes(p);
+  desktopSettings?.classList.toggle('active',inSettings);
+  const settingsNav=$('#settingsNav');
+  if(settingsNav)settingsNav.hidden=!inSettings;
   document.querySelectorAll('[data-page]').forEach(button=>{
     const current=button.dataset.page===(settingsPage?'settings':p);
     button.classList.toggle('active',current);
@@ -863,12 +836,71 @@ function clearMonthDialog(initialMonth=key(month).slice(0,7)){
  async function refreshPreview(){const target=selectedMonth(),clearExclusions=includeExclusions(),current=++version;preview=null;if(!validMonth(target)){ $('#clearMonthPreview').innerHTML='<p class="muted-text">请选择有效年月。</p>';return;}$('#clearMonthPreview').innerHTML='<p class="muted-text">正在检查清除范围…</p>';$('#modalError').textContent='';try{const result=await api('demo-clear',{action:'preview',month:target,clearExclusions});if(current!==version||activeCalendarId!==calendar||!$('#modal').open||!$('#clearMonthPreview')||selectedMonth()!==target||includeExclusions()!==clearExclusions)return;preview=result;$('#clearMonthPreview').innerHTML=`<b>${esc(target)} 将清除：</b><div class="clear-month-counts"><div><strong>${result.entries}</strong><span>条排班</span></div><div><strong>${result.notes}</strong><span>条日期备注</span></div><div><strong>${result.smartPlan?'1':'0'}</strong><span>份智能排班</span></div><div><strong>${result.exclusions}</strong><span>条班次排除</span></div></div>`;}catch(error){if(current===version&&$('#modal').open&&$('#clearMonthPreview'))$('#modalError').textContent=error.message;}}
  bindMonthPicker('clear');$('#clearMonth').onchange=$('#clearExclusions').onchange=refreshPreview;$('#exportBeforeClear').onclick=()=>{const target=selectedMonth();exportCSV(data.entries.filter(e=>e.date.startsWith(target+'-')),target);};refreshPreview();
 }
+const calendarClearSections={
+  entries:'排班记录',notes:'日期备注',smartPlans:'智能排班记录',roster:'固定 20 人名单',exclusions:'班次排除与指定班次'
+};
+
 function clearCalendarDialog(){
- if(!canEditCalendar())return;const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';let preview=null,version=0;
- const includeExclusions=()=>!!$('#clearAllExclusions').checked;
- modal('清除当前日历',`<div class="clear-month-editor"><p class="hint">操作日历：<b>${esc(calendarName)}</b>。删除此日历所有月份的排班、日期备注、智能排班记录及固定20人名单，不会删除日历本身。</p><label class="calendar-self-check clear-month-option"><input type="checkbox" id="clearAllExclusions">同时清除所有月份的班次排除／指定班次规则</label><div id="clearCalendarPreview" class="clear-month-preview"><p class="muted-text">正在检查清除范围…</p></div><div class="hint">其他日历、人员、班次、不可同时轮休、跟班规则及换班历史均保留。建议先导出当前日历。</div><button class="secondary" type="button" id="exportAllBeforeClear">导出当前日历</button><p class="clear-month-alert">这是全部月份清除操作，无法直接撤销，请核对后再确认。</p></div>`,async()=>{const clearExclusions=includeExclusions();if(activeCalendarId!==calendar||!preview||preview.scope!=='all'||preview.clearExclusions!==clearExclusions)throw Error('请等待清除范围检查完成');if(!preview.entries&&!preview.notes&&!preview.smartPlans&&!preview.roster&&!preview.exclusions)throw Error('当前日历没有需要清除的数据');if(!confirm(`确定清除「${calendarName}」全部月份的 ${preview.entries} 条排班、${preview.notes} 条日期备注、${preview.smartPlans} 份智能排班及 ${preview.roster} 人的固定名单${clearExclusions?'，以及 '+preview.exclusions+' 条班次排除规则':''}？此操作无法直接撤销。`))throw Error('已取消清除');data=await api('demo-clear',{action:'clear',scope:'all',clearExclusions,signature:preview.signature,confirm:true});smartPreview=null;smartSelection=null;smartModeMonth='';smartStrategyMonth='';weekendContext='';},null,'确认清除');
- async function refreshPreview(){const clearExclusions=includeExclusions(),current=++version;preview=null;$('#clearCalendarPreview').innerHTML='<p class="muted-text">正在检查清除范围…</p>';$('#modalError').textContent='';try{const result=await api('demo-clear',{action:'preview',scope:'all',clearExclusions});if(current!==version||activeCalendarId!==calendar||!$('#modal').open||!$('#clearCalendarPreview')||includeExclusions()!==clearExclusions)return;preview=result;$('#clearCalendarPreview').innerHTML=`<b>全部月份将清除：</b><div class="clear-month-counts"><div><strong>${result.entries}</strong><span>条排班</span></div><div><strong>${result.notes}</strong><span>条日期备注</span></div><div><strong>${result.smartPlans}</strong><span>份智能排班</span></div><div><strong>${result.roster}</strong><span>人固定名单</span></div><div><strong>${result.exclusions}</strong><span>条班次排除</span></div></div>`;}catch(error){if(current===version&&$('#modal').open&&$('#clearCalendarPreview'))$('#modalError').textContent=error.message;}}
- $('#clearAllExclusions').onchange=refreshPreview;$('#exportAllBeforeClear').onclick=()=>exportCSV(data.entries,'全部');refreshPreview();
+ const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';
+ if(!canEditCalendar())return;
+ let preview=null,version=0;
+ const readSections=()=>choices.filter(input=>input.checked).map(input=>input.value);
+ modal('清除当前日历',`<div class="clear-month-editor">
+   <p class="hint">操作日历：<b>${esc(calendarName)}</b>。清除范围涵盖该日历的所有月份。</p>
+   <fieldset id="clearCalendarSections" class="clear-calendar-sections">
+     <legend>选择需要清除的内容</legend>
+     <label class="calendar-self-check clear-calendar-select-all"><input type="checkbox" id="clearCalendarSelectAll">全选</label>
+     ${Object.entries(calendarClearSections).map(([section,label])=>`<label class="calendar-self-check"><input type="checkbox" value="${section}" data-clear-section ${section==='entries'?'checked':''}>${label}</label>`).join('')}
+   </fieldset>
+   <div id="clearCalendarPreview" class="clear-month-preview" aria-live="polite"></div>
+   <p class="hint">人员资料、班次、长期轮休规则、跟班规则及换班历史会保留。</p>
+   <button class="secondary" type="button" id="exportAllBeforeClear">导出当前日历</button>
+   <p class="clear-month-alert">清除后无法直接撤销，请核对范围后确认。</p>
+ </div>`,async()=>{
+   const sections=readSections();
+   if(activeCalendarId!==calendar||!preview||sections.join()!==preview.sections.join())throw Error('请等待清除范围检查完成');
+   const summary=sections.map(section=>calendarClearSections[section]+'（'+preview[section]+'）').join('、');
+   if(!confirm(`确定清除「${calendarName}」所有月份的以下内容吗？\n${summary}`))throw Error('已取消清除');
+   data=await api('demo-clear',{action:'clear',scope:'all',sections,signature:preview.signature,confirm:true},calendar);
+   smartPreview=null;smartSelection=null;smartModeMonth='';smartStrategyMonth='';weekendContext='';
+ },null,'确认清除');
+
+ const choices=[...document.querySelectorAll('#clearCalendarSections [data-clear-section]')];
+ const selectAll=$('#clearCalendarSelectAll'),previewPanel=$('#clearCalendarPreview');
+ const submit=$('#modalForm button[type=submit]');
+ async function refreshPreview(){
+   const sections=readSections(),current=++version;
+   preview=null;
+   submit.disabled=true;
+   selectAll.checked=sections.length===choices.length;
+   selectAll.indeterminate=sections.length>0&&!selectAll.checked;
+   $('#modalError').textContent='';
+   previewPanel.textContent=sections.length?'正在检查清除范围…':'请至少选择一项。';
+   if(!sections.length)return;
+   try{
+     const result=await api('demo-clear',{action:'preview',scope:'all',sections},calendar);
+     if(current!==version||activeCalendarId!==calendar||!$('#modal').open||!previewPanel.isConnected)return;
+     if(!sections.some(section=>result[section]>0)){
+       previewPanel.textContent='所选范围没有需要清除的数据。';
+       return;
+     }
+     preview=result;
+     previewPanel.innerHTML=`<b>全部月份将清除</b><div class="clear-month-counts">${sections.map(section=>`<div><strong>${result[section]}</strong><span>${calendarClearSections[section]}</span></div>`).join('')}</div>`;
+     submit.disabled=false;
+   }catch(error){
+     if(current===version&&$('#modal').open&&previewPanel.isConnected){
+       previewPanel.textContent='暂时无法预览清除范围。';
+       $('#modalError').textContent=error.message;
+     }
+   }
+ }
+ for(const input of choices)input.onchange=refreshPreview;
+ selectAll.onchange=()=>{
+   for(const input of choices)input.checked=selectAll.checked;
+   refreshPreview();
+ };
+ $('#exportAllBeforeClear').onclick=()=>exportCSV(data.entries,'全部');
+ refreshPreview();
 }
 function settings(){
   const editable=canEditCalendar(),admin=isAdmin(),account=data.account;
@@ -884,7 +916,6 @@ function settings(){
         </div>
         <div class="settings-actions">
           <button class="secondary" id="password">修改密码</button>
-          ${admin?'<button class="secondary" id="manageAccounts">账号管理</button>':''}
         </div>
       </section>
       <section class="settings-panel" aria-labelledby="settingsCalendarTitle">
@@ -914,7 +945,6 @@ function settings(){
   });
   $('#exportAll').onclick=()=>exportCSV(data.entries,'全部');
   $('#manageCalendars').onclick=()=>go('calendars');
-  if(admin)$('#manageAccounts').onclick=()=>go('accounts');
   if(editable){
     $('#clear').onclick=()=>clearMonthDialog();
     $('#clearAllCalendar').onclick=()=>clearCalendarDialog();

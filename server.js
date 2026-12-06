@@ -439,10 +439,23 @@ const server=http.createServer(async(req,res)=>{
     }else if(p==='/api/demo-clear'){
       if(b.scope==='all'){
         if(!['preview','clear'].includes(b.action)||b.month!==undefined)return json(res,400,{error:'请选择明确的当前日历清除操作'});
-        const clearExclusions=b.clearExclusions===true,exclusions=clearExclusions?work.smartExclusions:[],summary={scope:'all',entries:work.entries.length,notes:Object.keys(work.notes).length,smartPlans:Object.keys(work.smartMonths).length,roster:work.smartRoster.length,exclusions:exclusions.length,clearExclusions},signature=crypto.createHash('sha256').update(JSON.stringify({calendarId,summary,entries:work.entries,notes:work.notes,smartMonths:work.smartMonths,smartRoster:work.smartRoster,exclusions})).digest('hex');
+        const fields={entries:'entries',notes:'notes',smartPlans:'smartMonths',roster:'smartRoster',exclusions:'smartExclusions'};
+        const requested=b.sections===undefined
+          ? b.clearExclusions===true?['entries','exclusions']:['entries']
+          : b.sections;
+        if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||!requested.every(section=>Object.hasOwn(fields,section)))return json(res,400,{error:'请选择有效的清除内容'});
+        const sections=Object.keys(fields).filter(section=>requested.includes(section));
+        audit.sections=sections;
+        const selected=Object.fromEntries(sections.map(section=>[section,work[fields[section]]]));
+        const counts=Object.fromEntries(Object.keys(fields).map(section=>[section,selected[section]?Object.keys(selected[section]).length:0]));
+        const summary={scope:'all',sections,...counts,clearExclusions:sections.includes('exclusions')};
+        const signature=crypto.createHash('sha256').update(JSON.stringify({calendarId,summary,selected})).digest('hex');
         if(b.action==='preview')return json(res,200,{...summary,signature});
         if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'清除范围已变化或未确认，请重新预览后确认'});
-        work.entries=[];work.notes={};work.smartMonths={};work.smartRoster=[];if(clearExclusions)work.smartExclusions=[];
+        for(const section of sections){
+          const field=fields[section];
+          work[field]=Array.isArray(work[field])?[]:{};
+        }
       }else{
       if((b.scope!==undefined&&b.scope!=='month')||typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||!['preview','clear'].includes(b.action))return json(res,400,{error:'请选择需要清除的具体月份或明确的当前日历范围'});
       const prefix=b.month+'-',monthEntries=work.entries.filter(e=>e.date.startsWith(prefix)),monthNotes=Object.entries(work.notes).filter(([date])=>date.startsWith(prefix)),monthMeta=work.smartMonths[b.month]||null,clearExclusions=b.clearExclusions===true,monthExclusions=clearExclusions?work.smartExclusions.filter(r=>r.date.startsWith(prefix)):[];

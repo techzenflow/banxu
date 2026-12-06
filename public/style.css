@@ -204,6 +204,16 @@
 .logout-icon{position:relative}
 .logout-icon::before{content:"";position:absolute;left:1px;top:2px;width:7px;height:14px;border:1.5px solid currentColor;border-right:0;border-radius:3px 0 0 3px}
 .logout-icon::after{content:"→";position:absolute;left:5px;top:0;font-size:16px;font-weight:700;line-height:18px}
+.settings-nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 30px 0}
+.settings-nav[hidden]{display:none}
+.settings-nav button{min-height:38px;padding:7px 13px;border:1px solid var(--border);border-radius:8px;background:#fff;color:#485b77;font-weight:600}
+.settings-nav button:hover{background:#f1f5ff}
+.settings-nav button[aria-current=page]{border-color:#cad8ff;background:#eaf0fe;color:#274cb3}
+.clear-calendar-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0;padding:0;border:0;min-width:0}
+.clear-calendar-sections legend{margin-bottom:8px;font-weight:700}
+.clear-calendar-sections label{margin:0;padding:8px;border:1px solid var(--border);border-radius:8px}
+.clear-calendar-select-all{grid-column:1/-1}
+@media(max-width:440px){.clear-calendar-sections{grid-template-columns:1fr}}
 
 @media screen and (min-width:601px){
   .sidebar{z-index:2}
@@ -226,32 +236,16 @@
     white-space:nowrap;
   }
   .sidebar-actions .sidebar-action:hover{background:#f3f6fc}
-  .sidebar-actions #desktopSettings:is(.active,[aria-expanded=true]){background:#eaf0fe;color:#274cb3}
+  .sidebar-actions #desktopSettings.active{background:#eaf0fe;color:#274cb3}
   .sidebar-actions #logout:hover{background:#fff4f4;border-color:#f2d5d8;color:#ab3744}
-  .system-navigation{
-    position:absolute;
-    display:none;
-    bottom:calc(100% + 8px);
-    left:0;
-    min-width:100%;
-    padding:6px;
-    border:1px solid #e1e8f4;
-    border-radius:12px;
-    background:#fff;
-    box-shadow:0 8px 28px #17244324;
-  }
-  #desktopSettings[aria-expanded=true]+.system-navigation{display:block}
-  .system-navigation .nav-label{display:none}
-  .sidebar .system-navigation nav{gap:3px}
-  .sidebar .system-navigation nav button{width:100%;min-height:38px;padding:7px 9px;font-size:14px;justify-content:flex-start;gap:6px;white-space:nowrap}
-  .sidebar .system-navigation nav button span{font-size:16px}
+  .system-navigation{display:none}
 }
 
 @media screen and (min-width:601px) and (max-width:950px){
   .app{grid-template-columns:106px minmax(0,1fr)}
   .sidebar .brand{justify-content:center}
   .sidebar-actions .sidebar-action-label{display:none}
-  .system-navigation{left:calc(100% + 10px);bottom:0;min-width:144px}
+  .settings-nav{padding-inline:20px}
 }
 
 @media screen and (max-width:600px){
@@ -364,6 +358,7 @@
   .calendar-picker select{width:auto;max-width:min(135px,100%);min-width:0}
   .calendar-picker .scope-badge,.header-right{flex:none}
   .content{padding:16px 12px}
+  .settings-nav{padding-inline:12px}
   .page-heading{flex-direction:column;align-items:stretch;gap:10px;margin-bottom:16px}
   .page-heading .primary,.page-heading .secondary,.backup-actions>button{align-self:flex-start;padding:9px 12px}
   .month-control{flex-wrap:wrap}
