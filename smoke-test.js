@@ -444,6 +444,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.match(followUI.preview,/follow-group-legend/);assert.match(followUI.preview,/第1组 · 组长/);assert.match(followUI.preview,/第1组 · 跟班/);
     const followCandidates=vm.runInContext(`(()=>{data=followFixture;smartSelection=new Set(followPlan.roster);const rule=data.smartFollowGroups[0];return {newIds:followGroupCandidates().map(p=>p.id),editIds:followGroupCandidates(rule).map(p=>p.id)};})()`,context);assert.ok([roster[0],roster[1],roster[2]].every(id=>!followCandidates.newIds.includes(id)&&followCandidates.editIds.includes(id)));
     const removedId=roster[1],beforeRemoval=(await request('data')).body;
+    const calendarsBeforeRemoval=JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8')).calendars;
     const record=beforeRemoval.people.find(item=>item.id===removedId);
     assert.equal((await request('person',{action:'delete',id:removedId})).status,409);
     const removalPreview=await request('person',{action:'delete-preview',id:removedId});
@@ -465,7 +466,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.ok(!removedPerson.body.smartFollowGroups.some(group=>group.leaderId===removedId||group.followerIds.includes(removedId)));
     assert.ok(!removedPerson.body.smartRestGroups.some(group=>group.personIds.includes(removedId)));
     assert.ok(!removedPerson.body.swaps.some(swap=>[...swap.before,...swap.after].some(entry=>entry.personId===removedId)));
-    assert.equal((await request('data',undefined,personalId)).body.entries.length,1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8')).calendars,calendarsBeforeRemoval);
     console.log('PASS: scheduling, calendar isolation, scoped clearing, and confirmed personnel removal.');
   }catch(e){console.error(e);process.exitCode=1;}finally{if(child.exitCode===null&&child.signalCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;}const cleanupDir=path.resolve(dir),tempRoot=path.resolve(os.tmpdir());assert.equal(path.dirname(cleanupDir),tempRoot);assert.ok(path.basename(cleanupDir).startsWith('shift-calendar-test-'));fs.rmSync(cleanupDir,{recursive:true,force:true});}
 })();
