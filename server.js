@@ -87,6 +87,7 @@ const attempts = new Map();
 setInterval(()=>{const now=Date.now();for(const [key,a] of attempts)if(now-a.time>600000)attempts.delete(key);for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);},60000).unref();
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const colors = ['blue','green','purple','orange','gray'];
+const calendarViews = ['month','week','matrix'];
 const clean=(s,n=100)=>typeof s==='string'?s.trim().slice(0,n):'';
 function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(value));}
 function read(req,limit=2e6){return new Promise((resolve,reject)=>{let body='';req.on('data',x=>{body+=x;if(body.length>limit){reject(new Error('数据过大'));req.destroy();}});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
@@ -138,7 +139,7 @@ function scopeFor(account,calendarId=TEAM_CALENDAR){
 function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(members?{members}:{})};}
 function availableCalendars(account){return [calendarInfo(scopeFor(account)),...db.calendars.map(c=>scopeFor(account,c.id)).filter(Boolean).map(calendarInfo)];}
 function validCalendarMembers(members,ownerId){return Array.isArray(members)&&new Set(members.map(m=>m?.accountId)).size===members.length&&members.every(m=>m&&m.accountId!==ownerId&&['view','edit'].includes(m.role)&&db.accounts.some(a=>a.id===m.accountId&&a.active));}
-function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:accountInfo(account),...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
+function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};const defaultCalendarView=calendarViews.includes(account.defaultCalendarView)?account.defaultCalendarView:'month';return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:{...accountInfo(account),defaultCalendarView},...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
 function saveScope(scope,work){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};save(next);db=next;}
 function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[],smartRestGroups:[],smartFollowGroups:[]};}
 function snapshot(entry,work){const person=work.people.find(p=>p.id===entry.personId),shift=work.shifts.find(s=>s.id===entry.shiftId);return {id:entry.id,date:entry.date,personId:entry.personId,personName:person?.name||'未知人员',shiftId:entry.shiftId,shiftName:shift?.name||'未知班次',start:shift?.start||'',end:shift?.end||'',note:entry.note||''};}
@@ -262,6 +263,15 @@ const server=http.createServer(async(req,res)=>{
         }catch(error){return json(res,400,{error:error.message});}
       }
       return json(res,404,{error:'未找到备份接口'});
+    }
+    if(p==='/api/preferences'){
+      if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+      const {defaultCalendarView}=await read(req);
+      account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
+      if(!calendarViews.includes(defaultCalendarView))return json(res,400,{error:'请选择有效的默认排班视图'});
+      const accounts=db.accounts.map(item=>item.id===account.id?{...item,defaultCalendarView}:item);
+      const next={...db,accounts};save(next);db=next;
+      return json(res,200,{defaultCalendarView});
     }
     const calendarId=req.headers['x-calendar-id']||TEAM_CALENDAR;let scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
     if (scope.id === TEAM_CALENDAR || /^[0-9a-f-]{36}$/i.test(scope.id)) audit.calendarId=scope.id;
@@ -519,24 +529,35 @@ const server=http.createServer(async(req,res)=>{
       else if(b.action==='reorder'){if(!Array.isArray(b.ids)||b.ids.length!==work.shifts.length||new Set(b.ids).size!==work.shifts.length||b.ids.some(id=>!work.shifts.some(s=>s.id===id)))return json(res,400,{error:'班次排序不正确，请刷新后重试'});work.shifts=b.ids.map(id=>work.shifts.find(s=>s.id===id));}
       else {const name=clean(b.name,30),time=/^([01]\d|2[0-3]):[0-5]\d$/;if(!name||!colors.includes(b.color)||!((!b.start&&!b.end)||(time.test(b.start)&&time.test(b.end)&&b.start!==b.end)))return json(res,400,{error:'请填写有效班次信息'});const v={id:b.id||id(),name,start:b.start||'',end:b.end||'',color:b.color},index=work.shifts.findIndex(s=>s.id===v.id);if(index>=0)work.shifts=work.shifts.map((s,i)=>i===index?v:s);else work.shifts.push(v);}
     }else if(p==='/api/demo-clear'){
-      if(b.scope==='all'){
-        if(!['preview','clear'].includes(b.action)||b.month!==undefined)return json(res,400,{error:'请选择明确的当前日历清除操作'});
+      if(b.scope==='all'||b.sections!==undefined){
+        const monthly=b.scope==='month';
+        if(!['preview','clear'].includes(b.action)||
+          (monthly?typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month):b.scope!=='all'||b.month!==undefined)){
+          return json(res,400,{error:'请选择明确的当前日历清除操作'});
+        }
         const fields={entries:'entries',notes:'notes',smartPlans:'smartMonths',roster:'smartRoster',exclusions:'smartExclusions'};
         const requested=b.sections===undefined
           ? b.clearExclusions===true?['entries','exclusions']:['entries']
           : b.sections;
-        if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||!requested.every(section=>Object.hasOwn(fields,section)))return json(res,400,{error:'请选择有效的清除内容'});
+        if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||
+          !requested.every(section=>Object.hasOwn(fields,section)&&(!monthly||section!=='roster')))return json(res,400,{error:'请选择有效的清除内容'});
         const sections=Object.keys(fields).filter(section=>requested.includes(section));
         audit.sections=sections;
-        const selected=Object.fromEntries(sections.map(section=>[section,work[fields[section]]]));
-        const counts=Object.fromEntries(Object.keys(fields).map(section=>[section,selected[section]?Object.keys(selected[section]).length:0]));
-        const summary={scope:'all',sections,...counts,clearExclusions:sections.includes('exclusions')};
+        const inMonth=date=>date.startsWith(b.month+'-');
+        function filterMonth(section,keep){
+          const value=work[fields[section]];
+          if(Array.isArray(value))return value.filter(item=>keep(inMonth(item.date)));
+          return Object.fromEntries(Object.entries(value).filter(([key])=>keep(section==='smartPlans'?key===b.month:inMonth(key))));
+        }
+        const selected=Object.fromEntries(sections.map(section=>[section,monthly?filterMonth(section,match=>match):work[fields[section]]]));
+        const counts=Object.fromEntries(Object.keys(fields).map(section=>[section,Object.keys(selected[section]??{}).length]));
+        const summary={scope:b.scope,...(monthly?{month:b.month}:{}),sections,...counts,clearExclusions:sections.includes('exclusions')};
         const signature=crypto.createHash('sha256').update(JSON.stringify({calendarId,summary,selected})).digest('hex');
         if(b.action==='preview')return json(res,200,{...summary,signature});
         if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'清除范围已变化或未确认，请重新预览后确认'});
         for(const section of sections){
           const field=fields[section];
-          work[field]=Array.isArray(work[field])?[]:{};
+          work[field]=monthly?filterMonth(section,match=>!match):Array.isArray(work[field])?[]:{};
         }
       }else{
       if((b.scope!==undefined&&b.scope!=='month')||typeof b.month!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(b.month)||!['preview','clear'].includes(b.action))return json(res,400,{error:'请选择需要清除的具体月份或明确的当前日历范围'});

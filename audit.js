@@ -5,7 +5,7 @@ const { version } = require('./package.json');
 
 const routes = new Set([
   'accounts', 'audit', 'backups', 'backups/create', 'backups/download', 'backups/restore', 'backups/settings', 'calendars',
-  'data', 'demo-clear', 'entry', 'holidays/sync', 'login', 'logout', 'note', 'password',
+  'data', 'demo-clear', 'entry', 'holidays/sync', 'login', 'logout', 'note', 'password', 'preferences',
   'people-batch', 'people-bulk', 'person', 'schedule-report', 'shift', 'smart/exclusions',
   'smart/follow-groups', 'smart/preview', 'smart/publish', 'smart/rest-groups', 'swap'
 ].map(route => '/api/' + route));
