@@ -57,7 +57,6 @@
 .settings-danger{border-color:#f1d8dc;background:#fffbfb}
 .settings-danger h2{color:#9b303e}
 .backup-screen{max-width:1080px}
-.backup-back{display:inline-flex;margin-bottom:10px}
 .backup-actions,.backup-row-actions,.backup-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .backup-history{border:1px solid var(--border);background:#fff;border-radius:14px;overflow:hidden}
 .backup-list-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 20px}
@@ -239,7 +238,6 @@
   }
   .sidebar-actions .sidebar-action:hover{background:#f3f6fc}
   .sidebar-actions #logout:hover{background:#fff4f4;border-color:#f2d5d8;color:#ab3744}
-  .system-navigation{display:none}
 }
 
 @media screen and (min-width:601px) and (max-width:950px){
@@ -311,10 +309,8 @@
   .mobile-navigation .brand{margin:0;font-size:19px}
   .mobile-navigation .brand div,.mobile-navigation .nav-label{display:block}
   .mobile-navigation .logo{width:36px;height:36px;font-size:18px}
-  .mobile-navigation .app-navigation{display:block;padding:10px 0 0}
+  .mobile-navigation .app-navigation{display:block;padding:10px 0 14px}
   .mobile-navigation .sidebar-bottom,.mobile-navigation .sidebar-actions{display:contents}
-  .mobile-navigation .desktop-settings-nav{display:none}
-  .mobile-navigation .system-navigation{order:1;padding-bottom:14px}
   .mobile-navigation .nav-label{padding:12px 9px 6px;color:#61718c}
   .mobile-navigation nav{gap:3px}
   .mobile-navigation nav button{
@@ -360,6 +356,7 @@
   .calendar-picker .scope-badge,.header-right{flex:none}
   .content{padding:16px 12px}
   .settings-nav{padding-inline:12px}
+  .settings-nav button{min-height:44px}
   .page-heading{flex-direction:column;align-items:stretch;gap:10px;margin-bottom:16px}
   .page-heading .primary,.page-heading .secondary,.backup-actions>button{align-self:flex-start;padding:9px 12px}
   .month-control{flex-wrap:wrap}

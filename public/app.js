@@ -14,7 +14,8 @@ const roleName=role=>role==='admin'?'管理员':'普通用户';
 const time=s=>s.start?`${s.start}–${s.end}${s.end<s.start?'（次日）':''}`:'全天';
 const options=(items,chosen,placeholder)=>`${placeholder!==undefined?`<option value="">${placeholder}</option>`:''}${items.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?'selected':''}>${esc(x.name)}</option>`).join('')}`;
 const validMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
-const pageTitles={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'系统设置 / 数据备份',audit:'系统设置 / 审计日志'};
+const pageTitles={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'系统设置',backups:'数据备份',audit:'审计日志'};
+const settingsPages=['settings','holidays','accounts','backups','audit'];
 const workspaceKey='banxu:workspace';
 function monthSelectors(prefix,value,all=false){return `<div class="month-selectors"><div class="month-picker-field"><input type="month" id="${prefix}Month" aria-label="${all?'筛选':'选择'}年月" aria-haspopup="dialog" value="${esc(value)}" min="2000-01" max="2099-12" readonly ${all?'':'required'}><button type="button" class="month-picker-trigger" id="${prefix}MonthPicker" aria-label="打开年月选择窗口" title="选择年月"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 17h2M14 17h2"/></svg></button></div>${all?'<button type="button" class="secondary" id="'+prefix+'AllMonths">全部月份</button>':''}</div>`;}
 function smartMonthSelectors(){return `<div class="month-control"><button type="button" class="icon" id="smartPrevMonth" aria-label="上个月" title="上个月" ${smartMonth==='2000-01'?'disabled':''}>‹</button>${monthSelectors('smart',smartMonth)}<button type="button" class="icon" id="smartNextMonth" aria-label="下个月" title="下个月" ${smartMonth==='2099-12'?'disabled':''}>›</button></div>`;}
@@ -99,8 +100,6 @@ const mobileNavToggle=$('#mobileNavToggle');
 const mobileNavigation=$('#mobileNavigation');
 const sidebar=$('#app .sidebar');
 const mobileLayout=typeof window==='undefined'?null:window.matchMedia('(max-width:600px)');
-const desktopSettings=$('#desktopSettings');
-if(desktopSettings)desktopSettings.onclick=()=>go('settings');
 
 function closeMobileNavigation(returnFocus=true){
   if(!mobileNavigation?.open)return;
@@ -142,7 +141,6 @@ function pageAccessError(p){
   return '';
 }
 function go(p){
-  const settingsPage=['backups','audit'].includes(p);
   const accessError=pageAccessError(p);
   if(accessError){toast(accessError);return;}
   if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}
@@ -150,16 +148,20 @@ function go(p){
   if(p==='backups'&&page!=='backups')backupPage=1;
   if(p==='audit'&&page!=='audit'){auditDay='';auditCursors=[];}
   page=p;
-  const inSettings=settingsPage||['holidays','accounts','settings'].includes(p);
-  desktopSettings?.classList.toggle('active',inSettings);
+  const inSettings=settingsPages.includes(p);
   const settingsNav=$('#settingsNav');
   if(settingsNav)settingsNav.hidden=!inSettings;
+  const auditNav=$('#settingsAuditNav');
+  if(auditNav)auditNav.hidden=!isSystemOwner();
+  const settingsEntry=$('#settingsEntry');
   document.querySelectorAll('[data-page]').forEach(button=>{
-    const current=button.dataset.page===(settingsPage?'settings':p);
+    const entry=button===settingsEntry;
+    const current=entry?inSettings:button.dataset.page===p;
     button.classList.toggle('active',current);
-    if(current)button.setAttribute('aria-current','page');
+    if(current)button.setAttribute('aria-current',entry?'location':'page');
     else button.removeAttribute('aria-current');
   });
+  $('#breadcrumbRoot').textContent=inSettings?'设置':'工作台';
   $('#breadcrumb').textContent=pageTitles[p];
   render();
 }
@@ -956,7 +958,7 @@ function clearCalendarDialog(){
 function settings(){
   const editable=canEditCalendar(),admin=isAdmin(),account=data.account;
   const calendarName=data.calendar?.name||'团队共享日历';
-  $('#content').innerHTML=heading('系统设置','管理登录账号、当前日历和数据备份。')+`
+  $('#content').innerHTML=heading('系统设置','管理账号安全和当前日历。')+`
     <div class="settings-layout">
       <section class="settings-panel" aria-labelledby="settingsAccountTitle">
         <h2 id="settingsAccountTitle">账号安全</h2>
@@ -981,8 +983,6 @@ function settings(){
           <button class="secondary" id="manageCalendars">我的日历</button>
         </div>
       </section>
-      <section class="settings-panel settings-wide settings-split" aria-labelledby="settingsBackupTitle"><div><h2 id="settingsBackupTitle">数据备份</h2><p>备份可编辑的日历，或从历史记录与备份文件恢复。</p></div><button class="secondary" id="openBackups">管理备份 <span aria-hidden="true">›</span></button></section>
-      ${isSystemOwner()?'<section class="settings-panel settings-wide settings-split" aria-labelledby="settingsAuditTitle"><div><h2 id="settingsAuditTitle">审计日志</h2><p>查看登录、排班变更和备份操作记录。</p></div><button class="secondary" id="openAudit">查看日志 <span aria-hidden="true">›</span></button></section>':''}
       ${editable?`<section class="settings-panel settings-wide settings-danger" aria-labelledby="settingsClearTitle">
         <div class="settings-split">
           <div><h2 id="settingsClearTitle">清除排班</h2><p>仅影响「${esc(calendarName)}」。清除前可查看范围并确认，完成后无法直接撤销。</p></div>
@@ -1000,8 +1000,6 @@ function settings(){
     $('#clear').onclick=()=>clearMonthDialog();
     $('#clearAllCalendar').onclick=()=>clearCalendarDialog();
   }
-  $('#openBackups').onclick=()=>go('backups');
-  if(isSystemOwner())$('#openAudit').onclick=()=>go('audit');
 }
 function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,shift(e.shiftId).name,shift(e.shiftId).start,shift(e.shiftId).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
 const backupAreas = {
@@ -1220,7 +1218,6 @@ function backups(){
   const available=canManageBackups();
   const disabled=available?'':'disabled aria-describedby="backupAvailability"';
   $('#content').innerHTML=`<div class="backup-screen">
-    <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
     ${heading('数据备份','创建后自动下载，也可以从历史备份或本地文件恢复。',`<div class="backup-actions">${isSystemOwner()?'<button class="secondary" id="backupRetention" disabled>保留设置</button>':''}<button class="secondary" id="restoreFile" ${disabled}>从文件恢复</button><button class="primary" id="createBackup" ${disabled}>创建备份</button></div>`)}
     ${available?'<section id="backupHistory" class="backup-history" aria-label="历史备份"></section>':
       `<section class="settings-panel settings-split" aria-labelledby="backupAvailabilityTitle">
@@ -1229,7 +1226,6 @@ function backups(){
         <button class="secondary" id="newCalendarForBackup">新建个人日历</button>
       </section>`}
   </div>`;
-  $('#backToSettings').onclick=()=>go('settings');
   if(!available){
     $('#newCalendarForBackup').onclick=()=>calendarDialog(null,'backups');
     return;
@@ -1292,11 +1288,9 @@ async function loadAuditHistory(history){
 
 function auditLogs(){
   $('#content').innerHTML=`<div class="backup-screen">
-    <button class="text-button backup-back" id="backToSettings">‹ 返回系统设置</button>
     ${heading('审计日志','按日期查看操作、操作者、来源地址及结果。')}
     <section class="backup-history" id="auditHistory" aria-label="审计记录"></section>
   </div>`;
-  $('#backToSettings').onclick=()=>go('settings');
   loadAuditHistory($('#auditHistory'));
 }
 function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}

@@ -28,6 +28,9 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal(initialHtml.match(/data-app-version/g).length,3);
     assert.match(initialHtml, /id="startup"/);
     assert.ok(initialHtml.includes('版本 v'+require('./package.json').version));
+    const settingsNav=initialHtml.match(/<nav id="settingsNav"[^>]*>(.*?)<\/nav>/)[1];
+    assert.deepEqual([...settingsNav.matchAll(/data-page="([^"]+)"/g)].map(match=>match[1]),['settings','holidays','accounts','backups','audit']);
+    assert.match(settingsNav,/id="settingsAuditNav"[^>]*hidden/);
     assert.doesNotMatch(initialHtml, /__APP_VERSION__/);
     const healthy=await fetch(`http://127.0.0.1:${port}/healthz`);
     assert.deepEqual(await healthy.json(),{ok:true,version:require('./package.json').version});
@@ -289,9 +292,9 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     cookie='';const viewerLogin=await request('login',{username:'viewer01',password:'Viewer@123'});assert.equal(viewerLogin.status,200);assert.equal(viewerLogin.body.account.role,'viewer');assert.equal('accounts' in viewerLogin.body,false);assert.ok(viewerLogin.body.entries.length);const viewerCookie=cookie;
     assert.equal(viewerLogin.body.smartExclusions.length,0);assert.equal('exclusions' in viewerLogin.body.smartMonths['2034-09'],false);
     context.viewerFixture=viewerLogin.body;
-    const readOnlyBackupUI=vm.runInContext(`data=viewerFixture;settings();const settingsHtml=$('#content').innerHTML;backups();({settingsHtml,backupHtml:$('#content').innerHTML,accessError:pageAccessError('backups')})`,context);
-    assert.equal(readOnlyBackupUI.accessError,'');
-    assert.match(readOnlyBackupUI.settingsHtml,/id="openBackups"/);
+    const readOnlyBackupUI=vm.runInContext(`data=viewerFixture;go('backups');({backupHtml:$('#content').innerHTML,navHidden:$('#settingsNav').hidden,auditHidden:$('#settingsAuditNav').hidden})`,context);
+    assert.equal(readOnlyBackupUI.navHidden,false);
+    assert.equal(readOnlyBackupUI.auditHidden,true);
     assert.match(readOnlyBackupUI.backupHtml,/id="createBackup" disabled/);
     assert.match(readOnlyBackupUI.backupHtml,/id="restoreFile" disabled/);
     assert.match(readOnlyBackupUI.backupHtml,/id="newCalendarForBackup"/);

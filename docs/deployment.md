@@ -142,7 +142,7 @@ docker compose up -d
 
 迁移文件需允许容器读取。裸机部署可在停止服务后复制到 `/var/lib/banxu`，设置 `banxu:banxu` 所有权和 `0600` 权限，再启动服务。
 
-用户可在「系统设置 → 管理备份」手动备份自己有编辑权限的日历。创建后浏览器自动下载，服务器副本保存在数据目录 `snapshots/`。历史按页查看，下载文件名带 `banxu-` 前缀。快照支持密码加密。
+用户可在「设置 → 数据备份」手动备份自己有编辑权限的日历。创建后浏览器自动下载，服务器副本保存在数据目录 `snapshots/`。历史按页查看，下载文件名带 `banxu-` 前缀。快照支持密码加密。
 
 首次部署和服务重启均不会创建备份。旧版 `AUTO_BACKUP` 设置已停用。
 
@@ -164,7 +164,7 @@ sudo -u banxu env SCHEDULE_DATA_DIR=/var/lib/banxu node /opt/banxu/backup.js
 
 ## 运维和限制
 
-- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「系统设置 → 查看日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
+- 生产环境记录登录成功与失败、授权拒绝、调班及其他写操作，以及备份列表／创建／下载／恢复。系统所有者可在「设置 → 审计日志」按日期分页浏览，日志查看操作也会被记录。原始输出可用 `docker compose logs -f banxu` 查看，审计事件同时按 UTC 日期写入数据目录的 `audit/audit-YYYY-MM-DD.jsonl`。
 - 审计日志参考 [OWASP 应用日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)。审计记录不采集密码、Cookie、请求正文和查询字符串。文件保留期默认 365 天，可通过 `AUDIT_RETENTION_DAYS` 调为 1–3650 天；本地模式可设 `AUDIT_LOG=1` 开启。日志只供运维访问，机构可按适用要求配置留存和集中归档。
 - `/healthz` 返回服务状态和后台版本。登录页和工作台页脚也显示后台版本。
 - JSON 写入采用临时文件原子重命名；现有快照校验仍生效。仅支持单实例服务，长时间同步求解可能让其他请求短暂等待。不要开启 Node.js 多进程或多容器同时写入同一数据目录。
