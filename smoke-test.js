@@ -180,6 +180,31 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.ok(overview.cards.includes('<strong>'+overviewMonthEntries.length+'</strong>'));
     assert.ok(overview.cards.includes('<strong>'+new Set(overviewMonthEntries.map(e=>e.date)).size+'/30</strong>'));
     assert.doesNotMatch(overview.print,/今日出勤|排班概览/);
+    const selectionUI=vm.runInContext(`(()=>{
+      const old={query:document.querySelector,all:document.querySelectorAll,render,selected,month};
+      const cell=(day,pressed)=>({dataset:{day},pressed,classList:{add(){},remove(){}},
+        setAttribute(name,value){if(name==='aria-pressed')this.pressed=value;},focus(){this.focused=true;},click(){this.onclick();}});
+      const a=cell('2031-04-20','true'),b=cell('2031-04-21','false'),outside=cell('2031-05-01','false'),cells=[a,b,outside];
+      let redraws=0;
+      try{
+        selected=a.dataset.day;month=from(selected);
+        document.querySelector=s=>s==='.calendar-grid [data-day].selected'?a:cells.find(el=>s==='[data-day="'+el.dataset.day+'"]')||old.query(s);
+        document.querySelectorAll=s=>s==='.calendar-grid [data-day]'?cells:old.all(s);
+        render=()=>{redraws++;};
+        bindCalendarDays('2031-04',new Map(),new Map(),new Map());
+        b.onkeydown({target:b,key:'Enter',preventDefault(){}});
+        const sameMonth={pressed:b.pressed,prior:a.pressed,focus:b.focused,title:$('#detail').innerHTML,redraws};
+        outside.click();
+        return {sameMonth,redraws,selected};
+      }finally{document.querySelector=old.query;document.querySelectorAll=old.all;render=old.render;selected=old.selected;month=old.month;}
+    })()`,context);
+    assert.equal(selectionUI.sameMonth.pressed,'true');
+    assert.equal(selectionUI.sameMonth.prior,'false');
+    assert.equal(selectionUI.sameMonth.focus,true);
+    assert.match(selectionUI.sameMonth.title,/4月21日/);
+    assert.equal(selectionUI.sameMonth.redraws,0);
+    assert.equal(selectionUI.redraws,1);
+    assert.equal(selectionUI.selected,'2031-05-01');
     context.filteredSwapPerson=personId;
     const legacyBackupHistory={isConnected:true,innerHTML:'',querySelectorAll(){return [];}};
     const oldFetch=context.fetch;
