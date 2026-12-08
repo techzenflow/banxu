@@ -530,11 +530,12 @@ const server=http.createServer(async(req,res)=>{
         work.entries=work.entries.filter(e=>e.id!==b.id);
       }else{
         const replaceDay=b.action==='batch-update-day';
-        const batch=b.action==='batch-add'||replaceDay;
+        const pickedDates=b.action==='batch-add-dates';
+        const batch=b.action==='batch-add'||pickedDates||replaceDay;
         const people=new Map(work.people.map(person=>[person.id,person]));
         const shifts=new Set(work.shifts.map(shift=>shift.id));
-        const assignments=batch?b.assignments:[b];
-        if(!validDate(b.date)||!Array.isArray(assignments)||(!replaceDay&&!assignments.length)||
+        const assignments=pickedDates?[b]:batch?b.assignments:[b];
+        if((!pickedDates&&!validDate(b.date))||!Array.isArray(assignments)||(!replaceDay&&!assignments.length)||
           assignments.length>people.size||assignments.some(item=>!item||!people.has(item.personId)||!shifts.has(item.shiftId))){
           return json(res,400,{error:'请选择有效日期、人员和班次'});
         }
@@ -551,8 +552,14 @@ const server=http.createServer(async(req,res)=>{
             return !entry||entry.personId!==item.personId||entry.shiftId!==item.shiftId;
           }))return json(res,409,{error:'当天排班已变化，请刷新后再调整'});
         }
-        const dates=[b.date];
-        if(b.endDate){
+        let dates=[b.date];
+        if(pickedDates){
+          if(b.date!==undefined||b.endDate!==undefined||!Array.isArray(b.dates)||!b.dates.length||b.dates.length>93||
+            !b.dates.every(day=>validDate(day)&&/^20\d{2}-/.test(day))||new Set(b.dates).size!==b.dates.length){
+            return json(res,400,{error:'请选择 1 至 93 个不同的有效日期'});
+          }
+          dates=b.dates.slice().sort();
+        }else if(b.endDate){
           if(!validDate(b.endDate)||b.endDate<b.date)return json(res,400,{error:'结束日期不正确'});
           const day=new Date(b.date+'T00:00:00Z');
           while(dates.at(-1)<b.endDate){

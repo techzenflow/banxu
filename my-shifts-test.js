@@ -173,6 +173,25 @@ async function testApi(){
     assert.equal(fresh.value.account.defaultCalendarView,'week');
     assert.equal((await req('data',viewer,undefined,'team')).value.calendar.id,'team');
     const p=await seed(privateCalendar,viewer);
+    const multiDates={action:'batch-add-dates',personId:p.a.id,shiftId:(await req('data',viewer,undefined,privateCalendar)).value.shifts[0].id,note:'跨月自选'};
+    const addDates=(dates,status=200)=>req('entry',viewer,{...multiDates,dates},privateCalendar,status);
+    await addDates([],400);
+    await addDates(['2090-01-02','2090-01-02'],400);
+    await addDates(['2090-02-31'],400);
+    await addDates(['2100-01-01'],400);
+    await addDates(Array.from({length:94},(_,i)=>addDays('2090-01-01',i)),400);
+    const addedDates=(await addDates(['2090-02-04','2090-01-30','2090-02-02'])).value.entries.filter(e=>e.date.startsWith('2090-'));
+    assert.deepEqual(addedDates.map(e=>[e.date,e.personId,e.shiftId,e.note]),['2090-01-30','2090-02-02','2090-02-04'].map(day=>[day,p.a.id,multiDates.shiftId,multiDates.note]));
+    const beforeDateConflict=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    assert.match((await addDates(['2090-01-29','2090-02-02'],409)).value.error,/2090-02-02.*已有排班/);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeDateConflict);
+    const overnight=(await req('shift',viewer,{name:'跨午夜班',start:'20:00',end:'10:00',color:'blue'},privateCalendar)).value.shifts.at(-1);
+    await req('entry',viewer,{date:'2090-02-08',personId:p.a.id,shiftId:overnight.id},privateCalendar);
+    const beforeNightConflict=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    assert.match((await addDates(['2090-02-07','2090-02-09'],409)).value.error,/2090-02-09.*跨夜/);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeNightConflict);
+    const testDates=(await req('data',viewer,undefined,privateCalendar)).value.entries.filter(e=>e.date.startsWith('2090-'));
+    for(const e of testDates)await req('entry',viewer,{action:'delete',id:e.id},privateCalendar);
     await bind(admin,v.id,p.a.id,null,privateCalendar,404);
     await bind(viewer,v.id,p.a.id,null,privateCalendar);
     assert.equal((await req(summary,viewer)).value.today.length,2);
@@ -194,6 +213,7 @@ async function testApi(){
     assert.equal((await req(summary,viewer)).value.calendars.length,2);
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
     assert.equal((await req('data',viewer,undefined,shared)).value.calendar.canEdit,false);
+    await req('entry',viewer,{...multiDates,dates:['2090-01-30']},shared,403);
     await req('preferences',viewer,{defaultCalendarId:shared},shared);
     assert.equal((await req('login','',{username:v.username,password:'ViewerPassword123'})).value.calendar.id,shared);
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[]});
@@ -210,4 +230,4 @@ async function testApi(){
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
-testNavigation().then(testApi).then(()=>console.log('My shifts, calendar preferences, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
+testNavigation().then(testApi).then(()=>console.log('My shifts, defaults, manual dates, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
