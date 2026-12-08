@@ -24,7 +24,8 @@ function summarize(scopes,day,now){
   const monday=addDays(day,-weekday),sunday=addDays(monday,6),yesterday=addDays(day,-1);
   const week=Array.from({length:7},(_,i)=>({date:addDays(monday,i),shifts:[]}));
   const calendars=[],todayShifts=[],nextShifts=[];
-  let nextStart='';
+  const nowAt=day+'T'+now;
+  let nextStart='',refreshAt=addDays(day,1)+'T00:00';
   for(const {id,name,data,person} of scopes){
     calendars.push({id,name,personName:person.name});
     const shifts=new Map(data.shifts.map(shift=>[shift.id,shift]));
@@ -37,14 +38,18 @@ function summarize(scopes,day,now){
       const rest=roleIds?.rest===shift.id||restName.test(shift.name.trim());
       const startAt=entry.date+'T'+(timed?shift.start:'00:00');
       const endAt=(overnight?addDays(entry.date,1):entry.date)+'T'+shift.end;
+      if(timed&&!rest){
+        if(startAt>nowAt&&startAt<refreshAt)refreshAt=startAt;
+        if(endAt>nowAt&&endAt<refreshAt)refreshAt=endAt;
+      }
       const startsToday=entry.date===day;
       const spillsIntoToday=overnight&&entry.date===yesterday&&endAt>day+'T00:00';
-      const isNext=!rest&&startAt>day+'T'+now&&(!nextStart||startAt<=nextStart);
+      const isNext=!rest&&startAt>nowAt&&(!nextStart||startAt<=nextStart);
       const inWeek=entry.date>=monday&&entry.date<=sunday;
       if(!startsToday&&!spillsIntoToday&&!inWeek&&!isNext)continue;
       const item={date:entry.date,calendarId:id,calendarName:name,shift:shift.name,note:entry.note||'',
         start:timed?shift.start:'',end:timed?shift.end:'',overnight,rest,
-        ongoing:timed&&!rest&&startAt<=day+'T'+now&&day+'T'+now<endAt};
+        ongoing:timed&&!rest&&startAt<=nowAt&&nowAt<endAt};
       if(startsToday||spillsIntoToday)todayShifts.push(item);
       if(inWeek)week[Number((Date.parse(entry.date)-Date.parse(monday))/86400000)].shifts.push(item);
       if(isNext){
@@ -55,6 +60,6 @@ function summarize(scopes,day,now){
   }
   const order=(a,b)=>a.date.localeCompare(b.date)||a.start.localeCompare(b.start)||a.calendarName.localeCompare(b.calendarName,'zh-CN');
   todayShifts.sort(order);nextShifts.sort(order);for(const row of week)row.shifts.sort(order);
-  return {day,calendars,today:todayShifts,next:nextShifts,week};
+  return {day,refreshAt,calendars,today:todayShifts,next:nextShifts,week};
 }
 module.exports={addDays,clock,personIdFor,withoutBinding,summarize};

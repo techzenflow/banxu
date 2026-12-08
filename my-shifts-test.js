@@ -33,6 +33,13 @@ assert.deepEqual(at('08:00').week.map(row=>row.shifts[0]?.shift||''),['早班','
 assert.equal(at('08:00','2026-12-10').next[0].date,'2027-01-01');
 assert.equal(at('08:00','2027-01-01').next.length,0);
 assert.equal(addDays('2028-02-28',1),'2028-02-29');
+assert.equal(at('07:50').refreshAt,'2026-12-07T08:00');
+assert.equal(at('08:00').refreshAt,'2026-12-07T16:00');
+assert.equal(at('16:00').refreshAt,'2026-12-08T00:00');
+assert.equal(at('23:59','2026-12-06').refreshAt,'2026-12-07T00:00');
+assert.equal(at('00:00','2026-12-07').refreshAt,'2026-12-07T08:00');
+assert.equal(at('23:45','2026-12-07').refreshAt,'2026-12-08T00:00');
+assert.equal(summarize([],'2026-12-31','23:59').refreshAt,'2027-01-01T00:00');
 const tied=summarize([team,{...team,id:'other',name:'另一个日历'}],day,'07:59');
 assert.equal(tied.next.length,2);
 

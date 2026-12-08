@@ -41,7 +41,7 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw Object.assign(new Error(j.error||'请求失败'),{status:r.status});}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
+function showLogin(){stopMyShiftsTimer();closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view=defaultCalendarView(d.account);calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go(page==='settings'?'settings':'calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
@@ -183,6 +183,7 @@ function go(p){
   closeDayDetailSheet();
   const accessError=pageAccessError(p);
   if(accessError){toast(accessError);return;}
+  if(p!=='myshifts')stopMyShiftsTimer();
   if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}
   if(p==='holidays'&&page!=='holidays'){holidayYear=Math.max(2025,Math.min(2099,month.getFullYear()));holidaySyncMessage='';}
   if(p==='backups'&&page!=='backups')backupPage=1;
@@ -216,18 +217,42 @@ function shiftCardLine(entry,withDate=false,day=''){
   return `<li class="my-shift-line"><div class="my-shift-line-title"><strong>${esc(entry.shift)}</strong>${status?`<span class="badge ${entry.ongoing?'green':'gray'}">${status}</span>`:''}</div><div class="my-shift-meta">${[withDate?when:'',clock,entry.calendarName].filter(Boolean).map(v=>`<span>${esc(v)}</span>`).join('')}</div>${entry.note?`<p class="my-shift-note">${esc(entry.note)}</p>`:''}</li>`;
 }
 const shiftCardList=(items,opts={})=>`<ul class="my-shift-list">${items.map(entry=>shiftCardLine(entry,opts.withDate,opts.day)).join('')}</ul>`;
+let myShiftsTimer=null;
+function stopMyShiftsTimer(){
+  if(myShiftsTimer!==null)clearTimeout(myShiftsTimer);
+  myShiftsTimer=null;
+}
 function myShiftsPage(){
+  stopMyShiftsTimer();
   const accountId=data.account.id;
   $('#content').innerHTML=heading('我的班表','只显示与你绑定的排班，汇总所有仍有访问权限的日历。','<button type="button" class="secondary" id="refreshMyShifts">刷新班表</button>')+
-    '<div id="myShiftsResult" aria-busy="true"><p class="empty" role="status">正在读取班表…</p></div>';
-  const output=$('#myShiftsResult'),refresh=$('#refreshMyShifts');
+    '<div id="myShiftsResult" aria-busy="true"><p class="empty" role="status">正在读取班表…</p></div><p id="myShiftsRefreshStatus" class="my-shift-source" role="status" hidden></p>';
+  const output=$('#myShiftsResult'),refresh=$('#refreshMyShifts'),status=$('#myShiftsRefreshStatus');
+  const isCurrent=()=>output.isConnected&&page==='myshifts'&&data?.account.id===accountId;
+  let hasResult=false;
+  function schedule(at){
+    if(!isCurrent()||document.visibilityState==='hidden')return;
+    stopMyShiftsTimer();
+    const target=Date.parse(at),local=new Date();
+    // The server returns a wall-clock timestamp; parse it in this device's timezone.
+    const nowWall=key(local)+'T'+String(local.getHours()).padStart(2,'0')+':'+String(local.getMinutes()).padStart(2,'0');
+    const remaining=target-local.getTime();
+    // A repeated DST hour can map a future wall time to an already elapsed instant.
+    const delay=!Number.isFinite(target)||(remaining<=0&&at>nowWall)?60000:Math.max(250,remaining+100);
+    myShiftsTimer=setTimeout(()=>{
+      myShiftsTimer=null;
+      if(isCurrent()&&document.visibilityState!=='hidden')load();
+    },delay);
+  }
   async function load(){
-    if(refresh.disabled)return;
+    if(!isCurrent()||refresh.disabled)return;
+    stopMyShiftsTimer();
     refresh.disabled=true;output.setAttribute('aria-busy','true');
     const local=new Date(),query=new URLSearchParams({day:key(local),time:`${String(local.getHours()).padStart(2,'0')}:${String(local.getMinutes()).padStart(2,'0')}`});
     try{
       const model=await api('my-shifts?'+query,undefined,'team');
-      if(!output.isConnected||data?.account.id!==accountId)return;
+      if(!isCurrent())return;
+      hasResult=true;status.hidden=true;
       if(!model.calendars.length){
         output.innerHTML=`<section class="settings-panel my-shift-empty"><h2>还未绑定排班人员</h2><p>团队日历请联系管理员或日历创建者绑定。自己的日历可切换到该日历后，在「设置 → 通用」绑定。</p><button type="button" class="secondary" id="myShiftSettings">打开设置</button></section>`;
         $('#myShiftSettings').onclick=()=>go('settings');
@@ -244,15 +269,20 @@ function myShiftsPage(){
         }).join('')}</ul>
       </section>
       <p class="my-shift-source">已绑定：${model.calendars.map(c=>esc(c.name+' · '+c.personName)).join('；')}。按设备本地日期和时间查看；本周按班次开始日期列出。</p>`;
+      schedule(model.refreshAt);
     }catch(error){
-      if(output.isConnected)output.innerHTML=`<p class="empty" role="alert">${esc(error.message)}。可以点「刷新班表」重试。</p>`;
+      if(!isCurrent())return;
+      if(hasResult){status.textContent='暂时无法更新，仍显示上次读取的班表。可以点「刷新班表」重试。';status.hidden=false;}
+      else output.innerHTML=`<p class="empty" role="alert">${esc(error.message)}。可以点「刷新班表」重试。</p>`;
+      schedule();
     }finally{refresh.disabled=false;output.setAttribute('aria-busy','false');}
   }
   refresh.onclick=load;
   load();
 }
 document.addEventListener?.('visibilitychange',()=>{
-  if(document.visibilityState==='visible'&&page==='myshifts'&&data)$('#refreshMyShifts')?.click();
+  if(document.visibilityState==='hidden')stopMyShiftsTimer();
+  else if(document.visibilityState==='visible'&&page==='myshifts'&&data)$('#refreshMyShifts')?.click();
 });
 async function shiftBindingDialog(){
   const calendar=activeCalendarId,calendarName=data.calendar.name,account=data.account.id,people=data.people;
