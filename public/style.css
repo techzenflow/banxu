@@ -527,17 +527,20 @@
 
 .calendar-page .page-heading{flex-wrap:wrap}
 .calendar-tools{margin-left:auto;position:relative}
-.calendar-tools-toggle{display:none}
+.calendar-tools-toggle,.calendar-tool-icon{display:none}
 .calendar-tools-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 @media(max-width:600px){
-  .calendar-page .calendar-tools-toggle{display:inline-flex;align-items:center;gap:5px;min-height:42px;padding:4px 9px;color:#536681;border-radius:7px;font-size:13px}
-  .calendar-tools-toggle svg{width:18px;height:18px;fill:currentColor}
-  .calendar-tools-toggle[aria-expanded=true]{background:#e8efff;color:#2853ba}
+  .calendar-page .calendar-tools-toggle{display:grid;place-items:center;width:42px;height:42px;padding:0;color:#526681;background:#fff;border:1px solid #e0e7f1;border-radius:11px}
+  .calendar-tools-toggle svg{width:20px;height:20px;fill:currentColor}
+  .calendar-tools-toggle[aria-expanded=true]{background:#edf3ff;border-color:#c4d5f6;color:#2b55b8}
   .calendar-tools-toggle[aria-expanded=false]+.calendar-tools-actions{display:none}
-  .calendar-tools-actions{position:absolute;z-index:8;right:0;top:100%;min-width:154px;display:grid;gap:2px;padding:5px;background:#fff;border:1px solid #dce5f1;border-radius:10px;box-shadow:0 10px 22px #233b611f}
-  .calendar-tools-actions .calendar-heading-actions{display:grid;gap:2px}
-  .calendar-page .calendar-tools-actions button.secondary{width:100%;min-height:42px;border:0;text-align:left;padding:8px 10px}
-  .calendar-page .calendar-tools-actions button.secondary:hover{background:#eef4ff}
+  .calendar-tools-actions{position:absolute;z-index:8;right:0;top:calc(100% + 5px);width:186px;display:grid;grid-template-columns:minmax(0,1fr);gap:1px;padding:5px;background:#fff;border:1px solid #dfe7f1;border-radius:12px;box-shadow:0 9px 24px #233b611b}
+  .calendar-tools-actions .calendar-heading-actions{display:contents}
+  .calendar-page .calendar-tools-actions button.secondary{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:42px;border:0;background:transparent;color:#2b3d58;text-align:left;padding:8px 10px;font-size:13px;font-weight:500}
+  .calendar-page .calendar-tools-actions button.secondary:hover,.calendar-page .calendar-tools-actions button.secondary:focus-visible{background:#edf3ff}
+  .calendar-tools-actions #printSchedule{margin-top:5px}
+  .calendar-tools-actions #printSchedule::before{content:'';position:absolute;top:-4px;left:8px;right:8px;border-top:1px solid #e6ecf4}
+  .calendar-tool-icon{display:block;flex:none;width:18px;height:18px;fill:none;stroke:#657d9f;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 }
 .calendar-heading-actions{display:flex;flex-wrap:wrap;gap:8px}
 #calendarStatsDialog{width:min(540px,calc(100% - 24px))}
