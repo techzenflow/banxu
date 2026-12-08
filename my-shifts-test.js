@@ -51,7 +51,7 @@ async function testNavigation(){
   const context=vm.createContext({
     document:{querySelector:element,querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){},matchMedia:()=>({get matches(){return mobile;},addEventListener(){}})},
-    fetch:()=>new Promise(()=>{}),
+    fetch:()=>new Promise(()=>{}),clearTimeout(){},setTimeout(){},
     fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer',hasMyShifts:true},calendar:{id:'team'},calendars:[],people:[],shifts:[]},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);
@@ -63,6 +63,33 @@ async function testNavigation(){
     await vm.runInContext("showApp(fixture,{accountId:'bound',calendarId:'team',page:'myshifts'})",context);
     assert.equal(element('#breadcrumb').textContent,'我的班表');
   }
+  const secondary='00000000-0000-0000-0000-000000000001';
+  context.fixture.calendars=[{id:'team',kind:'team',name:'团队'},{id:secondary,kind:'private',name:'私人'}];
+  context.fixture.account.defaultCalendarId=secondary;
+  context.localStorage={getItem:()=> 'team',setItem(){}};
+  context.fetch=async (route,{headers})=>{
+    assert.equal(route,'/api/data');
+    const calendar=context.fixture.calendars.find(c=>c.id===headers['X-Calendar-Id']);
+    return {ok:true,json:async()=>({...context.fixture,calendar})};
+  };
+  await vm.runInContext('showApp(fixture)',context);
+  assert.equal(element('#calendarSelect').value,secondary);
+  await vm.runInContext("showApp(fixture,{accountId:'bound',calendarId:'team',page:'calendar'})",context);
+  assert.equal(element('#calendarSelect').value,'team');
+  await vm.runInContext('showApp(fixture)',context);
+  const list=vm.runInContext("page='calendars';calendars();$('#content').innerHTML",context);
+  assert.match(list,/<span class="badge blue">默认日历<\/span>/);
+  assert.match(list,/data-default-calendar="team"/);
+  assert.doesNotMatch(list,new RegExp('data-default-calendar="'+secondary+'"'));
+  context.fetch=async (route,request)=>{
+    assert.equal(route,'/api/preferences');
+    assert.deepEqual(JSON.parse(request.body),{defaultCalendarId:'team'});
+    return {ok:true,json:async()=>({defaultCalendarId:'team'})};
+  };
+  await vm.runInContext("setDefaultCalendar('team')",context);
+  assert.equal(context.fixture.account.defaultCalendarId,'team');
+  assert.equal(element('#calendarSelect').value,secondary);
+  assert.match(element('#content').innerHTML,new RegExp('data-default-calendar="'+secondary+'"'));
 }
 
 async function testApi(){
@@ -128,6 +155,23 @@ async function testApi(){
     await req(summary,other,undefined,'team',401);
     await bind(admin,o.id,b.id,null,'team',400);
     const privateCalendar=(await req('calendars',viewer,{action:'create',name:'Viewer private',includeSelf:false})).value.calendar.id;
+    assert.equal((await req('data',viewer)).value.account.defaultCalendarId,null);
+    await req('preferences','',{defaultCalendarId:'team'},'team',401);
+    await req('preferences',admin,{defaultCalendarId:privateCalendar},'team',404);
+    await req('preferences',viewer,{defaultCalendarId:''},'team',400);
+    await req('preferences',viewer,{defaultCalendarId:'missing',defaultCalendarView:'week'},'team',404);
+    assert.equal((await req('data',viewer)).value.account.defaultCalendarView,'month');
+    assert.deepEqual((await req('preferences',viewer,{defaultCalendarId:privateCalendar,id:o.id})).value,{defaultCalendarId:privateCalendar});
+    assert.equal((await req('data',viewer)).value.calendar.id,'team');
+    assert.equal((await req('data',admin)).value.account.defaultCalendarId,null);
+    assert.ok((await req('data',admin)).value.accounts.every(a=>!Object.hasOwn(a,'defaultCalendarId')));
+    await req('preferences',viewer,{defaultCalendarView:'week'});
+    const fresh=await req('login','',{username:v.username,password:'ViewerPassword123'});
+    viewer=fresh.cookie;
+    assert.equal(fresh.value.calendar.id,privateCalendar);
+    assert.equal(fresh.value.account.defaultCalendarId,privateCalendar);
+    assert.equal(fresh.value.account.defaultCalendarView,'week');
+    assert.equal((await req('data',viewer,undefined,'team')).value.calendar.id,'team');
     const p=await seed(privateCalendar,viewer);
     await bind(admin,v.id,p.a.id,null,privateCalendar,404);
     await bind(viewer,v.id,p.a.id,null,privateCalendar);
@@ -137,6 +181,7 @@ async function testApi(){
     assert.equal('shiftBindings' in backupFile.data,false);
     assert.equal('accounts' in backupFile.data,false);
     await req('backups/restore',viewer,{name:backup,currentPassword:'ViewerPassword123',confirm:true});
+    assert.equal((await req('data',viewer)).value.account.defaultCalendarId,privateCalendar);
     assert.equal((await req(summary,viewer)).value.today.length,2);
     await req('person',viewer,{action:'delete',id:p.b.id},privateCalendar,409);
     const preview=(await req('person',viewer,{action:'delete-preview',id:p.a.id},privateCalendar)).value;
@@ -147,8 +192,16 @@ async function testApi(){
     await bind(viewer,v.id,sharedPeople.a.id,null,shared,403);
     await bind(admin,v.id,sharedPeople.a.id,null,shared);
     assert.equal((await req(summary,viewer)).value.calendars.length,2);
-    await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[]});
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
+    assert.equal((await req('data',viewer,undefined,shared)).value.calendar.canEdit,false);
+    await req('preferences',viewer,{defaultCalendarId:shared},shared);
+    assert.equal((await req('login','',{username:v.username,password:'ViewerPassword123'})).value.calendar.id,shared);
+    await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[]});
+    const fallback=await req('login','',{username:v.username,password:'ViewerPassword123'});
+    assert.equal(fallback.value.calendar.id,'team');
+    assert.equal(fallback.value.account.defaultCalendarId,'team');
+    await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
+    assert.equal((await req('data',viewer)).value.account.defaultCalendarId,'team');
     assert.equal((await req(summary,viewer)).value.calendars.length,1);
     await bind(admin,v.id,null,a.id);
     assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
@@ -157,4 +210,4 @@ async function testApi(){
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
-testNavigation().then(testApi).then(()=>console.log('My shifts unit, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
+testNavigation().then(testApi).then(()=>console.log('My shifts, calendar preferences, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
