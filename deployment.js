@@ -255,7 +255,12 @@ function validateRestore(data){
 }
 function restoreBackup(file, password, current, targetCalendarId) {
   const data = decodeBackup(file, password);
-  if (file.version === 1) return validateRestore(data);
+  if (file.version === 1) {
+    const restored=validateRestore(data);
+    // Cleanup recovery points are local operational state, not portable backups.
+    const {calendarClearRecovery: _recovery, ...schedule} = restored;
+    return schedule;
+  }
   const {sections,calendar} = backupFileScope(file);
   if (calendar) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('日历备份内容无效');

@@ -371,6 +371,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const clearUI=vm.runInContext(`(()=>{data=clearFixture;selected='2035-07-10';month=from(selected);view='month';calendar();const calendarHTML=$('#content').innerHTML;settings();const settingsHTML=$('#content').innerHTML;clearCalendarDialog('2035-06');const dialog=$('#modalBody').innerHTML,button=$('#modalForm button[type=submit]').textContent;$('#modal').close();return {calendarHTML,settingsHTML,dialog,button};})()`,context);
     assert.doesNotMatch(clearUI.calendarHTML,/清除日历数据/);
     assert.match(clearUI.settingsHTML,/id="clearCalendarData"/);
+    assert.match(clearUI.settingsHTML,/id="clearRecovery"/);
     assert.match(clearUI.settingsHTML,/id="defaultCalendarView"/);
     assert.match(clearUI.dialog,/id="clearScope"/);
     assert.match(clearUI.dialog,/id="clearCalendarSelectAll"/);

@@ -892,6 +892,53 @@ const calendarClearSections={
   entries:'排班记录',notes:'日期备注',smartPlans:'智能排班记录',roster:'固定 20 人名单',exclusions:'班次排除与指定班次'
 };
 
+async function clearRecoveryDialog(){
+  if(!canEditCalendar())return;
+  const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';
+  let selectedPoint=null,version=0;
+  modal('单月清理恢复点',`<div class="clear-month-editor">
+    <p class="hint">目标日历 <b>${esc(calendarName)}</b></p>
+    <label for="clearRecoveryPoint">恢复点</label>
+    <select id="clearRecoveryPoint" disabled aria-describedby="clearRecoveryPreview"></select>
+    <div id="clearRecoveryPreview" class="clear-month-preview" aria-live="polite">正在加载恢复点…</div>
+  </div>`,async()=>{
+    if(activeCalendarId!==calendar||!selectedPoint||picker.value!==selectedPoint.id)throw Error('请先预览可用的恢复点');
+    const result=await api('calendar-clear-recovery',{action:'restore',id:selectedPoint.id,signature:selectedPoint.signature,confirm:true},calendar);
+    if(activeCalendarId===calendar){
+      data=result;
+      smartPreview=null;smartSelection=null;smartModeMonth='';smartStrategyMonth='';weekendContext='';
+    }
+  },null,'确认恢复');
+  const picker=$('#clearRecoveryPoint'), panel=$('#clearRecoveryPreview'), submit=$('#modalForm button[type=submit]');
+  submit.disabled=true;
+  const active=()=>activeCalendarId===calendar&&$('#modal').open&&panel.isConnected;
+  async function preview(){
+    const request=++version;
+    const id=picker.value;
+    selectedPoint=null;submit.disabled=true;
+    if(!id){panel.textContent='请选择要恢复的记录。';return;}
+    panel.textContent='正在检查恢复范围…';
+    try{
+      const result=await api('calendar-clear-recovery',{action:'preview',id},calendar);
+      if(!active()||request!==version)return;
+      const counts=Object.entries(result.counts).map(([section,count])=>`<div><strong>${esc(count)}</strong><span>${esc(calendarClearSections[section])}</span></div>`).join('');
+      panel.innerHTML=`<b>${esc(result.month)} 恢复预览</b><div class="clear-month-counts">${counts}</div>${
+        result.problems.length?`<p class="clear-month-alert">无法恢复：${result.problems.map(item=>esc(calendarClearSections[item.section]+'：'+item.reason+(item.examples?.length?'（'+item.examples.join('、')+'）':''))).join('；')}。没有改动现有数据。</p>`:'<p>其他日期及不冲突的新记录会保留。</p>'}`;
+      if(!result.problems.length){selectedPoint=result;submit.disabled=false;}
+    }catch(error){if(active()&&request===version)panel.textContent=error.message;}
+  }
+  picker.onchange=preview;
+  try{
+    const {points,limit}=await api('calendar-clear-recovery',{action:'list'},calendar);
+    if(!active())return;
+    if(!points.length){panel.textContent='当前日历没有单月清理恢复点。';return;}
+    picker.innerHTML='<option value="">请选择</option>'+points.map(point=>
+      `<option value="${esc(point.id)}">${esc(point.month)} · ${esc(formatTime(point.createdAt))}</option>`).join('');
+    picker.disabled=false;
+    panel.textContent=`最多保留最近 ${limit} 个恢复点，成功恢复后该恢复点会移除。`;
+  }catch(error){if(active())panel.textContent=error.message;}
+}
+
 function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
   if(!canEditCalendar())return;
   const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';
@@ -908,7 +955,7 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
     <div id="clearCalendarPreview" class="clear-month-preview" aria-live="polite"></div>
     <p class="hint">人员资料、班次、长期轮休规则、跟班规则及换班历史会保留。</p>
     <button class="secondary" type="button" id="exportBeforeClear">导出所选范围的排班</button>
-    <p class="clear-month-alert">清除后无法直接撤销，请核对日历、月份和影响数量。</p>
+    <p class="clear-month-alert" id="clearRecoveryHint"></p>
   </div>`,async()=>{
     const request=readRequest();
     if(activeCalendarId!==calendar||!preview||JSON.stringify(request)!==preview.key)throw Error('请等待清除范围检查完成');
@@ -932,6 +979,9 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
   async function refreshPreview(){
     const current=++version;
     monthField.hidden=scope.value==='all';
+    $('#clearRecoveryHint').textContent=monthField.hidden
+      ?'清除全部月份不会创建恢复点，建议事先备份。'
+      :'清除指定月份前会自动保存恢复点，可在「单月恢复点」查看。';
     const roster=choices.find(input=>input.value==='roster');
     if(roster)roster.disabled=!monthField.hidden;
     const request=readRequest(),{sections}=request;
@@ -1007,7 +1057,8 @@ function settings(){
         </div>
         ${editable?`<div class="settings-calendar-cleanup settings-split">
           <div><strong>数据清理</strong><p>可按月份选择清除范围。</p></div>
-          <button type="button" class="danger" id="clearCalendarData">清除日历数据</button>
+          <div class="settings-actions"><button type="button" class="secondary" id="clearRecovery">单月恢复点</button>
+          <button type="button" class="danger" id="clearCalendarData">清除日历数据</button></div>
         </div>`:''}
       </section>
       <section class="settings-panel" aria-labelledby="settingsDisplayTitle">
@@ -1025,7 +1076,10 @@ function settings(){
   });
   $('#exportAll').onclick=()=>exportCSV(data.entries,'全部');
   $('#manageCalendars').onclick=()=>go('calendars');
-  if(editable)$('#clearCalendarData').onclick=()=>clearCalendarDialog();
+  if(editable){
+    $('#clearCalendarData').onclick=()=>clearCalendarDialog();
+    $('#clearRecovery').onclick=()=>clearRecoveryDialog();
+  }
   const preference=$('#defaultCalendarView');
   preference.onchange=async()=>{
     preference.disabled=true;
@@ -1278,7 +1332,7 @@ const auditActions={
   '/api/login':'登录','/api/logout':'退出登录','/api/password':'修改密码','/api/accounts':'管理账号','/api/preferences':'修改显示偏好',
   '/api/calendars':'管理日历','/api/entry':'修改排班','/api/note':'修改备注','/api/swap':'换班操作',
   '/api/person':'管理人员','/api/people-batch':'批量管理人员','/api/people-bulk':'批量调整人员','/api/shift':'管理班次',
-  '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班',
+  '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班','/api/calendar-clear-recovery':'单月清理恢复点',
   '/api/smart/exclusions':'修改班次规则','/api/smart/rest-groups':'修改互斥休息规则','/api/smart/follow-groups':'修改跟班规则',
   '/api/schedule-report':'检查排班','/api/holidays/sync':'同步节假日','/api/data':'访问日历',
   '/api/backups':'查看备份列表','/api/backups/create':'创建备份','/api/backups/download':'下载备份',
