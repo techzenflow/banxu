@@ -380,13 +380,13 @@
   .login-panel h2{font-size:25px}
   .login-panel input{font-size:16px}
 
-  .calendar-page{display:flex;flex-direction:column;gap:12px}
+  .calendar-page{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
   .calendar-page>.page-heading{display:contents}
   .calendar-page>.page-heading h1{margin:0}
+  .calendar-page .calendar-stats-trigger{grid-column:2;grid-row:1;min-height:42px}
   .calendar-page>.page-heading p{display:none}
-  .calendar-page>.workspace{order:1;gap:12px}
-  .calendar-page>.cards{order:2;margin:0}
-  .calendar-heading-actions{order:3}
+  .calendar-page>.workspace{grid-column:1/-1;gap:12px}
+  .calendar-page .calendar-heading-actions{grid-column:1/-1}
   .calendar-page .legend{display:none}
   .calendar-page .calendar-panel,.calendar-page .detail{border-radius:14px}
   .calendar-page .calendar-toolbar{align-items:center;padding:10px}
@@ -447,6 +447,19 @@
 .my-shift-date{display:grid;align-content:start;gap:4px;padding-top:4px}
 .my-shift-current{background:#edf4ff;border-radius:8px}
 .my-shift-source{margin:10px 0 0;overflow-wrap:anywhere}
+.calendar-page .page-heading{flex-wrap:wrap}
+.calendar-stats-trigger{margin-left:auto}
+.calendar-heading-actions{display:flex;flex-wrap:wrap;gap:8px}
+#calendarStatsDialog{width:min(540px,calc(100% - 24px))}
+#calendarStatsDialog .modal-head{margin-bottom:10px}
+#calendarStatsContext{margin:0 0 16px;color:var(--muted);line-height:1.5}
+#calendarStatsCards{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0}
+#calendarStatsCards .card .sub{display:block;line-height:1.4}
+@media(max-width:600px){
+  #calendarStatsDialog form{padding:16px}
+  #calendarStatsCards .stat-icon{display:none}
+}
+
 .mobile-my-shifts{margin-left:auto;min-height:42px}
 .mobile-my-shifts.active{color:#244eac;background:#edf4ff;border-color:#bcd1f6}
 @media(max-width:600px){

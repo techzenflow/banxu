@@ -158,6 +158,24 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal((await request('swap',editReason)).status,409);
     const updateNote=await request('entry',{id:source.id,date:source.date,personId:thirdPerson,shiftId:source.shiftId,note:'更新交接备注'});assert.equal(updateNote.status,200);assert.equal(updateNote.body.entries.find(e=>e.id===source.id).note,'更新交接备注');
     const vm=require('node:vm'),elements=new Map();const context=vm.createContext({fixture:updateNote.body,document:{querySelector:s=>{if(!elements.has(s))elements.set(s,{addEventListener(){},showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){},toggle(){}},style:{}});return elements.get(s);},querySelectorAll:()=>[]},fetch:()=>new Promise(()=>{}),console});vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);const rendered=vm.runInContext(`data=fixture; const e=data.entries.find(e=>e.id===${JSON.stringify(source.id)}); selected=e.date; month=from(e.date); calendar(); const monthHTML=$('#content').innerHTML; view='week'; calendar(); showSwapDetails(e); ({chip:calendarChip(e),details:swapDetails(e),calendar:monthHTML,week:$('#content').innerHTML,dayDetails:$('#detail').innerHTML,popup:$('#swapDetailBody').innerHTML,opened:$('#swapDetailDialog').open})`,context);assert.match(rendered.chip,/swap-mark/);assert.match(rendered.chip,/data-view-swap/);assert.doesNotMatch(rendered.chip,/测试替班|更新交接备注/);assert.match(rendered.details,/共 2 次调整/);assert.match(rendered.popup,/测试互换/);assert.match(rendered.popup,/测试替班/);assert.match(rendered.popup,/2031-04-22/);assert.match(rendered.popup,/测试交接/);assert.match(rendered.popup,/更新交接备注/);assert.match(rendered.popup,/08:00–16:00/);assert.match(rendered.popup,/12:00–20:00/);assert.ok(rendered.popup.includes(login.body.people[0].name)&&rendered.popup.includes(login.body.people[1].name)&&rendered.popup.includes(login.body.people[2].name));assert.match(rendered.calendar,/swap-mark/);assert.match(rendered.week,/swap-mark/);assert.doesNotMatch(rendered.calendar,/测试替班|更新交接备注/);assert.doesNotMatch(rendered.week,/测试替班|更新交接备注/);assert.match(rendered.dayDetails,/查看换班详情/);assert.equal(rendered.opened,true);
+    assert.match(rendered.calendar,/id="calendarStats"/);
+    assert.doesNotMatch(rendered.calendar,/class="cards"/);
+    const overview=vm.runInContext(`(()=>{
+      view='month'; selected='2031-04-20'; month=from(selected);
+      personFilter='no-person'; calendar();
+      $('#calendarStats').onclick();
+      const result={open:$('#calendarStatsDialog').open,context:$('#calendarStatsContext').textContent,cards:$('#calendarStatsCards').innerHTML,filter:personFilter,print:calendarPrintMarkup()};
+      $('#calendarStatsDialog').close(); personFilter='';
+      return result;
+    })()`,context);
+    assert.equal(overview.open,true);
+    assert.match(overview.context,/2031年4月/);
+    assert.equal(overview.filter,'no-person');
+    assert.equal((overview.cards.match(/class="card"/g)||[]).length,4);
+    const overviewMonthEntries=updateNote.body.entries.filter(e=>e.date.startsWith('2031-04'));
+    assert.ok(overview.cards.includes('<strong>'+overviewMonthEntries.length+'</strong>'));
+    assert.ok(overview.cards.includes('<strong>'+new Set(overviewMonthEntries.map(e=>e.date)).size+'/30</strong>'));
+    assert.doesNotMatch(overview.print,/今日出勤|排班概览/);
     context.filteredSwapPerson=personId;
     const legacyBackupHistory={isConnected:true,innerHTML:'',querySelectorAll(){return [];}};
     const oldFetch=context.fetch;

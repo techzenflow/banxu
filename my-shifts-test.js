@@ -36,6 +36,35 @@ assert.equal(addDays('2028-02-28',1),'2028-02-29');
 const tied=summarize([team,{...team,id:'other',name:'另一个日历'}],day,'07:59');
 assert.equal(tied.next.length,2);
 
+async function testNavigation(){
+  const html=fs.readFileSync(path.join(__dirname,'public/index.html'),'utf8');
+  const workbench=html.match(/<div id="appNavigation"[^>]*>.*?<nav>(.*?)<\/nav>/)?.[1];
+  assert.ok(workbench);
+  assert.deepEqual([...workbench.matchAll(/data-page="([^"]+)"/g)].slice(0,2).map(m=>m[1]),['calendar','myshifts']);
+  assert.match(html,/<button[^>]*class="mobile-my-shifts[^"]*"[^>]*data-page="myshifts"/);
+  const vm=require('node:vm'),elements=new Map();
+  const element=selector=>{
+    if(!elements.has(selector))elements.set(selector,{style:{},classList:{toggle(){},add(){},remove(){}},addEventListener(){}});
+    return elements.get(selector);
+  };
+  let mobile=true;
+  const context=vm.createContext({
+    document:{querySelector:element,querySelectorAll:()=>[],addEventListener(){}},
+    window:{addEventListener(){},matchMedia:()=>({get matches(){return mobile;},addEventListener(){}})},
+    fetch:()=>new Promise(()=>{}),
+    fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer',hasMyShifts:true},calendar:{id:'team'},calendars:[],people:[],shifts:[]},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);
+  vm.runInContext('render=()=>{}',context);
+  for(const isMobile of [true,false]){
+    mobile=isMobile;
+    await vm.runInContext('showApp(fixture)',context);
+    assert.equal(element('#breadcrumb').textContent,'排班日历');
+    await vm.runInContext("showApp(fixture,{accountId:'bound',calendarId:'team',page:'myshifts'})",context);
+    assert.equal(element('#breadcrumb').textContent,'我的班表');
+  }
+}
+
 async function testApi(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banxu-my-shifts-'));
   // PORT is sourced from config. Ask the OS for a free loopback port and give it
@@ -128,4 +157,4 @@ async function testApi(){
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
-testApi().then(()=>console.log('My shifts unit and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
+testNavigation().then(testApi).then(()=>console.log('My shifts unit, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
