@@ -1,14 +1,37 @@
 name: Build and publish Docker image
 
 on:
+  pull_request:
+    branches: [main]
   push:
+    branches: [main]
     tags: ['v*.*.*']
 
 permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Run application and handover tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check JavaScript syntax
+        run: npm run check
+      - name: Run full regression suite
+        run: npm test
+
   release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.changes.outputs.build }}
