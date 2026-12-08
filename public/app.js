@@ -5,6 +5,7 @@ let smartRestMode='single',smartMaxWorkDays='auto',smartOptimization='min-cross'
 let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={},backupPage=1;
 let auditDay='',auditCursors=[],calendarFiltersOpen=false;
 const person=id=>data.people.find(x=>x.id===id)||{name:'未知人员',department:''}, shift=id=>data.shifts.find(x=>x.id===id)||{name:'未知班次',color:'gray'};
+const canManageShiftBindings=()=>activeCalendarId==='team'?isAdmin():!!data?.calendar?.canManage;
 const isAdmin=()=>data?.account?.role==='admin';
 const isSystemOwner=()=>isAdmin()&&data.account.owner;
 const backupCalendars=()=>data?.calendars?.filter(calendar=>calendar.canEdit)??[];
@@ -14,7 +15,7 @@ const roleName=role=>role==='admin'?'管理员':'普通用户';
 const time=s=>s.start?`${s.start}–${s.end}${s.end<s.start?'（次日）':''}`:'全天';
 const options=(items,chosen,placeholder)=>`${placeholder!==undefined?`<option value="">${placeholder}</option>`:''}${items.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?'selected':''}>${esc(x.name)}</option>`).join('')}`;
 const validMonth=value=>typeof value==='string'&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
-const pageTitles={calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'通用',backups:'数据备份',audit:'审计日志'};
+const pageTitles={myshifts:'我的班表',calendar:'排班日历',calendars:'我的日历',smart:'智能排班',list:'排班记录',swaps:'换班记录',people:'人员管理',shifts:'班次管理',holidays:'节假日',accounts:'账号管理',settings:'通用',backups:'数据备份',audit:'审计日志'};
 const settingsPages=['settings','holidays','accounts','backups','audit'];
 const calendarViews=[{id:'month',name:'月视图'},{id:'week',name:'周视图'},{id:'matrix',name:'人员排班表'}];
 const validCalendarView=value=>calendarViews.some(option=>option.id===value);
@@ -66,7 +67,7 @@ async function showApp(d,saved={}){
     if(data.people.some(p=>p.id===saved.personFilter))personFilter=saved.personFilter;
     if(data.shifts.some(s=>s.id===saved.shiftFilter))shiftFilter=saved.shiftFilter;
   }
-  const target=sameAccount&&Object.hasOwn(pageTitles,saved.page)&&!pageAccessError(saved.page)?saved.page:'calendar';
+  const target=sameAccount&&Object.hasOwn(pageTitles,saved.page)&&!pageAccessError(saved.page)?saved.page:(mobileLayout?.matches&&d.account.hasMyShifts?'myshifts':'calendar');
   page='calendar';
   $('#calendarSelect').disabled=false;
   $('#todayLabel').textContent=new Date().toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
@@ -153,8 +154,9 @@ function go(p){
   page=p;
   const inSettings=settingsPages.includes(p);
   $('#appHeader').classList.toggle('settings-header',inSettings);
-  $('#calendarPicker').hidden=inSettings&&p!=='settings';
-  $('#headerActions').hidden=inSettings;
+  $('#appHeader').classList.toggle('my-shifts-header',p==='myshifts');
+  $('#calendarPicker').hidden=p==='myshifts'||(inSettings&&p!=='settings');
+  $('#headerActions').hidden=inSettings||p==='myshifts';
   const settingsNav=$('#settingsNav');
   if(settingsNav)settingsNav.hidden=!inSettings;
   const auditNav=$('#settingsAuditNav');
@@ -170,6 +172,88 @@ function go(p){
   $('#breadcrumbRoot').textContent=inSettings?'设置':'工作台';
   $('#breadcrumb').textContent=pageTitles[p];
   render();
+}
+function shiftCardLine(entry,withDate=false,day=''){
+  const clock=entry.start?`${entry.start}–${entry.end}${entry.overnight?'（次日）':''}`:(entry.rest?'':'全天');
+  const date=from(entry.date),when=`${date.getMonth()+1}月${date.getDate()}日 · ${weekdays[date.getDay()]}`;
+  const status=entry.ongoing?'进行中':entry.date<day?'昨夜跨日':'';
+  return `<li class="my-shift-line"><div class="my-shift-line-title"><strong>${esc(entry.shift)}</strong>${status?`<span class="badge ${entry.ongoing?'green':'gray'}">${status}</span>`:''}</div><div class="my-shift-meta">${[withDate?when:'',clock,entry.calendarName].filter(Boolean).map(v=>`<span>${esc(v)}</span>`).join('')}</div>${entry.note?`<p class="my-shift-note">${esc(entry.note)}</p>`:''}</li>`;
+}
+const shiftCardList=(items,opts={})=>`<ul class="my-shift-list">${items.map(entry=>shiftCardLine(entry,opts.withDate,opts.day)).join('')}</ul>`;
+function myShiftsPage(){
+  const accountId=data.account.id;
+  $('#content').innerHTML=heading('我的班表','只显示与你绑定的排班，汇总所有仍有访问权限的日历。','<button type="button" class="secondary" id="refreshMyShifts">刷新班表</button>')+
+    '<div id="myShiftsResult" aria-busy="true"><p class="empty" role="status">正在读取班表…</p></div>';
+  const output=$('#myShiftsResult'),refresh=$('#refreshMyShifts');
+  async function load(){
+    if(refresh.disabled)return;
+    refresh.disabled=true;output.setAttribute('aria-busy','true');
+    const local=new Date(),query=new URLSearchParams({day:key(local),time:`${String(local.getHours()).padStart(2,'0')}:${String(local.getMinutes()).padStart(2,'0')}`});
+    try{
+      const model=await api('my-shifts?'+query,undefined,'team');
+      if(!output.isConnected||data?.account.id!==accountId)return;
+      if(!model.calendars.length){
+        output.innerHTML=`<section class="settings-panel my-shift-empty"><h2>还未绑定排班人员</h2><p>团队日历请联系管理员或日历创建者绑定。自己的日历可切换到该日历后，在「设置 → 通用」绑定。</p><button type="button" class="secondary" id="myShiftSettings">打开设置</button></section>`;
+        $('#myShiftSettings').onclick=()=>go('settings');
+        return;
+      }
+      output.innerHTML=`<div class="my-shift-summary">
+        <section class="settings-panel" aria-labelledby="myShiftToday"><h2 id="myShiftToday">今天</h2>${model.today.length?shiftCardList(model.today,{day:model.day}):'<p class="my-shift-placeholder">今天没有排班记录</p>'}</section>
+        <section class="settings-panel" aria-labelledby="myShiftNext"><h2 id="myShiftNext">下次上班</h2>${model.next.length?shiftCardList(model.next,{withDate:true}):'<p class="my-shift-placeholder">暂无已安排的后续班次</p>'}</section>
+      </div>
+      <section class="settings-panel my-shift-week" aria-labelledby="myShiftWeek">
+        <h2 id="myShiftWeek">本周班次</h2><ul class="my-shift-week-list">${model.week.map(row=>{
+          const d=from(row.date),isToday=row.date===model.day;
+          return `<li class="my-shift-day${isToday?' my-shift-current':''}" ${isToday?'aria-current="date"':''}><div class="my-shift-date"><strong>${d.getMonth()+1}月${d.getDate()}日</strong><span>${weekdays[d.getDay()]}${isToday?' · 今天':''}</span></div><div>${row.shifts.length?shiftCardList(row.shifts):'<p class="my-shift-placeholder">未排班</p>'}</div></li>`;
+        }).join('')}</ul>
+      </section>
+      <p class="my-shift-source">已绑定：${model.calendars.map(c=>esc(c.name+' · '+c.personName)).join('；')}。按设备本地日期和时间查看；本周按班次开始日期列出。</p>`;
+    }catch(error){
+      if(output.isConnected)output.innerHTML=`<p class="empty" role="alert">${esc(error.message)}。可以点「刷新班表」重试。</p>`;
+    }finally{refresh.disabled=false;output.setAttribute('aria-busy','false');}
+  }
+  refresh.onclick=load;
+  load();
+}
+document.addEventListener?.('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&page==='myshifts'&&data)$('#refreshMyShifts')?.click();
+});
+async function shiftBindingDialog(){
+  const calendar=activeCalendarId,calendarName=data.calendar.name,account=data.account.id,people=data.people;
+  const chooser=rows=>options(rows.map(a=>({...a,name:`${a.name}（${a.username}）${a.active?'':' · 已停用'}${people.some(p=>p.id===a.personId)?' · 已绑定':''}`})),rows.some(a=>a.id===account)?account:undefined);
+  let rows=[];
+  modal('绑定排班人员',`<p class="hint">当前日历：<strong>${esc(calendarName)}</strong>。每个账号在此日历只能绑定一名人员。绑定不改变查看或编辑权限，也不会修改排班。</p>
+    <label>登录账号<select name="accountId" id="shiftBindingAccount" required disabled></select></label>
+    <label>对应排班人员<select name="personId" id="shiftBindingPerson" disabled></select></label>
+    <p class="hint" id="shiftBindingHint" role="status">正在读取账号…</p>`,async b=>{
+    const target=rows.find(a=>a.id===b.accountId);
+    if(!target||activeCalendarId!==calendar||data?.account.id!==account)throw Error('日历或账号已切换，请重新打开窗口');
+    data=await api('shift-bindings',{accountId:target.id,personId:b.personId||null,previous:target.personId});
+  });
+  const accountSelect=$('#shiftBindingAccount'),personSelect=$('#shiftBindingPerson'),hint=$('#shiftBindingHint'),submit=$('#modalForm button[type=submit]');
+  submit.disabled=true;
+  function updatePeople(){
+    const target=rows.find(a=>a.id===accountSelect.value);
+    if(!target)return;
+    const used=new Set(rows.filter(a=>a.id!==target.id).map(a=>a.personId));
+    const eligible=people.filter(p=>target.active?!used.has(p.id):target.personId===p.id);
+    const label=p=>p.department?`${p.name} · ${p.department}`:p.name;
+    const counts=new Map();for(const p of people)counts.set(label(p),(counts.get(label(p))||0)+1);
+    personSelect.innerHTML=options(eligible.map(p=>({...p,name:label(p)+(counts.get(label(p))>1?`（编号 ${p.id.slice(-8)}）`:'')})),target.personId,'不绑定');
+    personSelect.disabled=false;
+    hint.textContent=!target.active?'账号已停用，只能取消绑定。':!people.length?'请先在此日历添加排班人员。':'选择「不绑定」可取消绑定。已绑定其他账号的人员不会出现在列表中。';
+    submit.disabled=(personSelect.value||null)===target.personId;
+  }
+  accountSelect.onchange=updatePeople;
+  personSelect.onchange=()=>{
+    const target=rows.find(a=>a.id===accountSelect.value);
+    submit.disabled=!target||(personSelect.value||null)===target.personId;
+  };
+  try{
+    const response=await api('shift-bindings',undefined,calendar);
+    if(!accountSelect.isConnected||!$('#modal').open||activeCalendarId!==calendar)return;
+    rows=response.accounts;accountSelect.innerHTML=chooser(rows);accountSelect.disabled=!rows.length;updatePeople();
+  }catch(error){if(hint.isConnected)hint.textContent=error.message;}
 }
 function heading(title,desc,action=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;}
 function card(label,num,sub,icon,color){return `<div class="card"><div><div class="label">${label}</div><strong>${num}</strong><div class="sub">${sub}</div></div><div class="stat-icon ${color}">${icon}</div></div>`;}
@@ -1054,6 +1138,7 @@ function settings(){
         <div class="settings-actions">
           <button class="secondary" id="exportAll">导出排班 CSV</button>
           <button class="secondary" id="manageCalendars">我的日历</button>
+          ${canManageShiftBindings()?'<button type="button" class="secondary" id="manageShiftBindings">绑定排班人员</button>':''}
         </div>
         ${editable?`<div class="settings-calendar-cleanup settings-split">
           <div><strong>数据清理</strong><p>可按月份选择清除范围。</p></div>
@@ -1076,6 +1161,7 @@ function settings(){
   });
   $('#exportAll').onclick=()=>exportCSV(data.entries,'全部');
   $('#manageCalendars').onclick=()=>go('calendars');
+  if(canManageShiftBindings())$('#manageShiftBindings').onclick=shiftBindingDialog;
   if(editable){
     $('#clearCalendarData').onclick=()=>clearCalendarDialog();
     $('#clearRecovery').onclick=()=>clearRecoveryDialog();
@@ -1332,7 +1418,7 @@ const auditActions={
   '/api/login':'登录','/api/logout':'退出登录','/api/password':'修改密码','/api/accounts':'管理账号','/api/preferences':'修改显示偏好',
   '/api/calendars':'管理日历','/api/entry':'修改排班','/api/note':'修改备注','/api/swap':'换班操作',
   '/api/person':'管理人员','/api/people-batch':'批量管理人员','/api/people-bulk':'批量调整人员','/api/shift':'管理班次',
-  '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班','/api/calendar-clear-recovery':'单月清理恢复点',
+  '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班','/api/calendar-clear-recovery':'单月清理恢复点','/api/shift-bindings':'管理排班人员绑定',
   '/api/smart/exclusions':'修改班次规则','/api/smart/rest-groups':'修改互斥休息规则','/api/smart/follow-groups':'修改跟班规则',
   '/api/schedule-report':'检查排班','/api/holidays/sync':'同步节假日','/api/data':'访问日历',
   '/api/backups':'查看备份列表','/api/backups/create':'创建备份','/api/backups/download':'下载备份',
@@ -1387,7 +1473,7 @@ function auditLogs(){
   </div>`;
   loadAuditHistory($('#auditHistory'));
 }
-function render(){if(!data)return;({calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}
+function render(){if(!data)return;({myshifts:myShiftsPage,calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}
 function showAppVersion(info){
   if(typeof info?.version!=='string'||!/^\d+\.\d+\.\d+$/.test(info.version))return;
   for(const label of document.querySelectorAll('[data-app-version]'))label.textContent='版本 v'+info.version;

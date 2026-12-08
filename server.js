@@ -10,6 +10,7 @@ const {requestAudit,readAuditPage}=require('./audit');
 const {version}=require('./package.json');
 const {scheduleData}=deployment;
 const recovery=require('./calendar-clear-recovery');
+const myShifts=require('./my-shifts');
 const settings=deployment.config();
 if(settings.production)process.umask(0o077);
 const root = process.env.SCHEDULE_DATA_DIR || path.join(__dirname, 'data');
@@ -140,8 +141,52 @@ function scopeFor(account,calendarId=TEAM_CALENDAR){
 function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(members?{members}:{})};}
 function availableCalendars(account){return [calendarInfo(scopeFor(account)),...db.calendars.map(c=>scopeFor(account,c.id)).filter(Boolean).map(calendarInfo)];}
 function validCalendarMembers(members,ownerId){return Array.isArray(members)&&new Set(members.map(m=>m?.accountId)).size===members.length&&members.every(m=>m&&m.accountId!==ownerId&&['view','edit'].includes(m.role)&&db.accounts.some(a=>a.id===m.accountId&&a.active));}
-function publicData(account,calendarId=TEAM_CALENDAR){const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};const defaultCalendarView=calendarViews.includes(account.defaultCalendarView)?account.defaultCalendarView:'month';return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:{...accountInfo(account),defaultCalendarView},...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
-function saveScope(scope,work,points){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};if(points!==undefined)next.calendarClearRecovery=points;save(next);db=next;}
+function personalShiftScopes(account){
+  if(!account.shiftBindings||typeof account.shiftBindings!=='object')return [];
+  return Object.keys(account.shiftBindings).flatMap(calendarId=>{
+    const scope=scopeFor(account,calendarId);
+    const person=scope?.data.people.find(p=>p.id===myShifts.personIdFor(account,calendarId));
+    return person?[{...scope,person}]:[];
+  });
+}
+function canManageShiftBindings(account,scope){return scope.id===TEAM_CALENDAR?account.role==='admin':!!scope.canManage;}
+function bindableAccounts(scope){
+  const calendar=db.calendars.find(c=>c.id===scope.id);
+  const ids=calendar&&new Set([calendar.ownerId,...(calendar.kind==='team'?(calendar.members||[]).map(m=>m.accountId):[])]);
+  // Include disabled accounts so existing bindings can still be removed.
+  return db.accounts.filter(account=>!ids||ids.has(account.id));
+}
+function pruneMissingShiftBindings(db,calendarId,people){
+  const ids=new Set(people.map(p=>p.id));
+  return db.accounts.map(account=>{
+    const binding=myShifts.personIdFor(account,calendarId);
+    return binding&&!ids.has(binding)?myShifts.withoutBinding(account,calendarId):account;
+  });
+}
+function pruneRestoredShiftBindings(restored){
+  const teamPeople=new Set(restored.people.map(p=>p.id));
+  const calendars=new Map(restored.calendars.map(c=>[c.id,{
+    people:new Set(c.data.people.map(p=>p.id)),
+    accounts:new Set([c.ownerId,...(c.kind==='team'?(c.members||[]).map(m=>m.accountId):[])])
+  }]));
+  const occupied=new Map();
+  return restored.accounts.map(account=>{
+    if(!account.shiftBindings)return account;
+    const shiftBindings={};
+    for(const calendarId of Object.keys(account.shiftBindings)){
+      const personId=myShifts.personIdFor(account,calendarId),scope=calendars.get(calendarId);
+      const matches=calendarId===TEAM_CALENDAR?teamPeople.has(personId):scope?.accounts.has(account.id)&&scope.people.has(personId);
+      if(!matches)continue;
+      const assigned=occupied.get(calendarId)||new Set();
+      if(assigned.has(personId))continue;
+      assigned.add(personId);occupied.set(calendarId,assigned);
+      shiftBindings[calendarId]=personId;
+    }
+    return {...account,shiftBindings};
+  });
+}
+function publicData(account,calendarId=TEAM_CALENDAR){account=db.accounts.find(a=>a.id===account.id)||account;const scope=scopeFor(account,calendarId);if(!scope)throw new Error('日历不存在或无访问权限');const schedule=scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};const defaultCalendarView=calendarViews.includes(account.defaultCalendarView)?account.defaultCalendarView:'month';return {...schedule,...holidays.publicData(),calendar:calendarInfo(scope),calendars:availableCalendars(account),username:account.username,account:{...accountInfo(account),defaultCalendarView,hasMyShifts:personalShiftScopes(account).length>0},...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
+function saveScope(scope,work,points){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};if(points!==undefined)next.calendarClearRecovery=points;next.accounts=pruneMissingShiftBindings(next,scope.id,work.people);save(next);db=next;}
 function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[],smartRestGroups:[],smartFollowGroups:[]};}
 function snapshot(entry,work){const person=work.people.find(p=>p.id===entry.personId),shift=work.shifts.find(s=>s.id===entry.shiftId);return {id:entry.id,date:entry.date,personId:entry.personId,personName:person?.name||'未知人员',shiftId:entry.shiftId,shiftName:shift?.name||'未知班次',start:shift?.start||'',end:shift?.end||'',note:entry.note||''};}
 function interval(entry,work){const shift=work.shifts.find(s=>s.id===entry.shiftId);if(!shift?.start||!shift.end)return null;const start=Date.parse(entry.date+'T'+shift.start+':00Z'),end=Date.parse(entry.date+'T'+shift.end+':00Z');return [start,end<=start?end+86400000:end];}
@@ -257,13 +302,20 @@ const server=http.createServer(async(req,res)=>{
           if (b.name) audit.snapshot = b.name;
           const next=deployment.restoreBackup(file,b.password??'',db,calendar?.id);
           deployment.createSnapshot(root,db,b.password||b.currentPassword,undefined,calendar);
+          next.accounts=pruneRestoredShiftBindings(next);
           save(next);db=next;
-          if (calendar) return json(res,200,{ok:true,calendarData:publicData(account,calendar.id)});
+          if (calendar) return json(res,200,{ok:true,calendarData:publicData(currentAccount(t),calendar.id)});
           sessions.clear();
           return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});
         }catch(error){return json(res,400,{error:error.message});}
       }
       return json(res,404,{error:'未找到备份接口'});
+    }
+    if(p==='/api/my-shifts'){
+      if(req.method!=='GET')return json(res,405,{error:'请求方式不正确'});
+      const day=url.searchParams.get('day'),now=url.searchParams.get('time');
+      if(!validDate(day)||!/^20\d{2}-/.test(day)||!myShifts.clock.test(now||''))return json(res,400,{error:'请提供有效的日期和时间'});
+      return json(res,200,myShifts.summarize(personalShiftScopes(account),day,now));
     }
     if(p==='/api/preferences'){
       if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
@@ -276,6 +328,28 @@ const server=http.createServer(async(req,res)=>{
     }
     const calendarId=req.headers['x-calendar-id']||TEAM_CALENDAR;let scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
     if (scope.id === TEAM_CALENDAR || /^[0-9a-f-]{36}$/i.test(scope.id)) audit.calendarId=scope.id;
+    if(p==='/api/shift-bindings'){
+      if(!canManageShiftBindings(account,scope))return json(res,403,{error:'仅默认团队日历管理员或当前日历创建者可管理绑定'});
+      if(req.method==='GET'){
+        const accounts=bindableAccounts(scope).map(a=>({id:a.id,name:a.name,username:a.username,active:a.active,personId:myShifts.personIdFor(a,scope.id)}));
+        return json(res,200,{accounts});
+      }
+      if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+      const b=await read(req);
+      account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
+      scope=scopeFor(account,calendarId);if(!scope||!canManageShiftBindings(account,scope))return json(res,403,{error:'无权管理此日历的绑定'});
+      const target=bindableAccounts(scope).find(a=>a.id===b?.accountId);
+      if(!target)return json(res,404,{error:'找不到有权访问此日历的账号'});
+      if(myShifts.personIdFor(target,scope.id)!==b.previous)return json(res,409,{error:'绑定已变更，请关闭窗口后重试'});
+      if(b.personId!==null){
+        if(!target.active||!scope.data.people.some(p=>p.id===b.personId))return json(res,400,{error:'请选择此日历的有效人员和已启用账号'});
+        if(bindableAccounts(scope).some(a=>a.id!==target.id&&myShifts.personIdFor(a,scope.id)===b.personId))return json(res,409,{error:'该人员已绑定其他账号，请先解绑'});
+      }
+      const updated=b.personId===null?myShifts.withoutBinding(target,scope.id):{...target,shiftBindings:{...target.shiftBindings,[scope.id]:b.personId}};
+      const next={...db,accounts:db.accounts.map(a=>a.id===updated.id?updated:a)};
+      save(next);db=next;
+      return json(res,200,publicData(currentAccount(t),calendarId));
+    }
     if(p==='/api/data'&&req.method==='GET')return json(res,200,publicData(account,calendarId));
     if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
     const b=await read(req);account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});scope=scopeFor(account,calendarId);if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
@@ -325,7 +399,12 @@ const server=http.createServer(async(req,res)=>{
         const calendar=db.calendars.find(c=>c.id===b.id&&c.ownerId===account.id);if(!calendar)return json(res,404,{error:'日历不存在或无访问权限'});
         if(b.action==='share'&&(calendar.kind!=='team'||account.role!=='admin'))return json(res,403,{error:'仅团队日历创建者可管理共享成员'});
         if(b.action==='share'&&!validCalendarMembers(b.members,account.id))return json(res,400,{error:'请选择有效且已启用的共享成员及权限'});
-        const next={...db,calendars:db.calendars.map(c=>c.id===calendar.id?{...c,name,...(b.action==='share'?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{})}:c)};save(next);db=next;return json(res,200,publicData(account,calendarId));
+        const next={...db,calendars:db.calendars.map(c=>c.id===calendar.id?{...c,name,...(b.action==='share'?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{})}:c)};
+        if(b.action==='share'){
+          const sharedIds=new Set([calendar.ownerId,...b.members.map(m=>m.accountId)]);
+          next.accounts=db.accounts.map(a=>sharedIds.has(a.id)?a:myShifts.withoutBinding(a,calendar.id));
+        }
+        save(next);db=next;return json(res,200,publicData(account,calendarId));
       }else return json(res,400,{error:'无效的日历管理操作'});
     }else if(p==='/api/accounts'){
       const action=b.action,roles=['admin','viewer'];let changed, invalidate=false;

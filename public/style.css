@@ -429,3 +429,29 @@
 @media (prefers-reduced-motion:reduce){
   .mobile-navigation[open]{animation:none}
 }
+
+/* Personal roster: compact cards and a week list instead of a wide calendar. */
+.my-shift-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.my-shift-summary .settings-panel,.my-shift-week,.my-shift-empty{min-width:0}
+.my-shift-week-list,.my-shift-list{list-style:none;padding:0;margin:0}
+.my-shift-line{min-width:0;padding:10px 0}
+.my-shift-line+.my-shift-line{border-top:1px solid var(--border)}
+.my-shift-line-title,.my-shift-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 9px;overflow-wrap:anywhere}
+.my-shift-line-title strong{font-size:15px}
+.my-shift-meta,.my-shift-placeholder,.my-shift-source,.my-shift-date span{color:#566781;font-size:13px}
+.my-shift-meta{margin-top:4px}
+.my-shift-note{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 0;color:#465775}
+.my-shift-placeholder{margin:8px 0}
+.my-shift-day{display:grid;grid-template-columns:minmax(96px,.3fr) minmax(0,1fr);gap:10px;padding:8px 10px;border-top:1px solid var(--border)}
+.my-shift-day .my-shift-line:first-child{padding-top:4px}
+.my-shift-date{display:grid;align-content:start;gap:4px;padding-top:4px}
+.my-shift-current{background:#edf4ff;border-radius:8px}
+.my-shift-source{margin:10px 0 0;overflow-wrap:anywhere}
+.mobile-my-shifts{margin-left:auto;min-height:42px}
+.mobile-my-shifts.active{color:#244eac;background:#edf4ff;border-color:#bcd1f6}
+@media(max-width:600px){
+  .my-shift-summary{grid-template-columns:1fr;gap:10px;margin-bottom:10px}
+  .my-shift-day{grid-template-columns:86px minmax(0,1fr);padding-inline:8px;gap:8px}
+  #refreshMyShifts{min-height:42px}
+  .app>main>.my-shifts-header{display:none}
+}
