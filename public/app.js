@@ -41,7 +41,7 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw Object.assign(new Error(j.error||'请求失败'),{status:r.status});}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){closeMobileNavigation(false);hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
+function showLogin(){closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
 function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view=defaultCalendarView(d.account);calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go(page==='settings'?'settings':'calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
@@ -140,12 +140,47 @@ document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>{
   closeMobileNavigation();
   go(button.dataset.page);
 });
+let dayDetailPlacement=null;
+function focusCalendarDay(){
+ document.querySelector('[data-day="'+selected+'"]')?.focus({preventScroll:true});
+}
+function openDayDetailSheet(){
+ const dialog=$('#dayDetailDialog'),panel=$('.calendar-page #detail');
+ if(!mobileLayout?.matches||!dialog||dialog.open||!panel)return;
+ dayDetailPlacement={panel,home:panel.parentElement};
+ $('#dayDetailSlot').append(panel);
+ dialog.showModal();
+ dialog.scrollTop=0;
+ $('#dayDetailClose')?.focus({preventScroll:true});
+}
+function closeDayDetailSheet(restoreFocus=false){
+ const placement=dayDetailPlacement;
+ if(!placement)return;
+ dayDetailPlacement=null;
+ const dialog=$('#dayDetailDialog');
+ if(dialog.open)dialog.close();
+ if(placement.home.isConnected)placement.home.append(placement.panel);
+ else placement.panel.remove();
+ if(restoreFocus&&page==='calendar')focusCalendarDay();
+}
+const dayDetailDialog=$('#dayDetailDialog');
+if(dayDetailDialog){
+ dayDetailDialog.oncancel=e=>{e.preventDefault();closeDayDetailSheet(true);};
+ dayDetailDialog.onclick=e=>{
+   if(e.target!==dayDetailDialog)return;
+   const rect=dayDetailDialog.getBoundingClientRect();
+   if(e.clientX<rect.left||e.clientX>=rect.right||e.clientY<rect.top||e.clientY>=rect.bottom)closeDayDetailSheet(true);
+ };
+ dayDetailDialog.onclose=()=>{if(!dayDetailDialog.open)closeDayDetailSheet(true);};
+ mobileLayout?.addEventListener('change',e=>{if(!e.matches)closeDayDetailSheet(true);});
+}
 function pageAccessError(p){
   if(p==='audit'&&!isSystemOwner())return '仅系统所有者可访问';
   if((p==='accounts'&&!isAdmin())||(!canEditCalendar()&&['smart','people','shifts'].includes(p)))return '当前日历只有查看权限';
   return '';
 }
 function go(p){
+  closeDayDetailSheet();
   const accessError=pageAccessError(p);
   if(accessError){toast(accessError);return;}
   if(p==='smart'&&page!=='smart'){smartMonth=key(month).slice(0,7);smartPreview=null;}
@@ -324,7 +359,7 @@ function swapTimeline(history){
   </section>`;
 }
 function swapDetails(e,editable=false){const history=swapHistory(e);if(!history.length)return '';return `<div class="swap-records">${swapTimeline(history)}${history.slice().reverse().map(({record},index)=>`<section class="swap-record"><div class="swap-record-head"><div class="swap-record-label">${history.length>1?`<span class="swap-record-step">第 ${history.length-index} 次</span>`:''}<span class="change-status">${record.type==='exchange'?'互换班次':'替班'}</span></div><small>${esc(new Date(record.createdAt).toLocaleString('zh-CN',{hour12:false}))}</small></div>${swapSourceText(record)?`<p class="swap-source-banner">${esc(swapSourceText(record))}</p>`:''}<div class="swap-record-caption">${record.type==='exchange'?'双方交换的班次':'被接替的班次'}</div>${record.before.map((before,i)=>{const after=record.after[i];return `<div class="swap-slot"><div class="swap-slot-time">${esc(before.date)} · ${esc(before.shiftName)} <span>${esc(time(before))}</span></div><div class="swap-slot-people"><div><small>原排班</small><b>${esc(before.personName)}</b></div><span class="swap-slot-arrow">→</span><div><small>调整后</small><b>${esc(after.personName)}</b></div></div>${before.note?`<p class="swap-slot-note">原班次备注：${esc(before.note)}</p>`:''}</div>`;}).join('')}<div class="swap-record-reason"><b>换班备注</b><p>${esc(record.reason||'无备注')}</p>${editable?`<button type="button" class="text-button" data-edit-swap="${esc(record.id)}">修改备注</button>`:''}</div><small class="swap-operator">操作人：${esc(record.operator)}</small></section>`).join('')}</div>`;}
-function showSwapDetails(e){const dialog=$('#swapDetailDialog'),hasSwap=!!latestSwap(e),editable=canEditCalendar();$('#swapDetailTitle').textContent=hasSwap?'换班详情':'排班详情';$('#swapDetailBody').innerHTML=`<div class="swap-current"><b>${esc(person(e.personId).name)} · ${esc(shift(e.shiftId).name)}</b><span>${esc(e.date)} · ${esc(time(shift(e.shiftId)))}</span></div>${swapDetails(e,editable)}<div class="swap-current-note"><b>当前排班备注</b><p>${esc(e.note||'暂无备注')}</p></div>${data.notes[e.date]?`<div class="swap-current-note"><b>日期备注</b><p>${esc(data.notes[e.date])}</p></div>`:''}`;$('#swapDetailClose').onclick=$('#swapDetailDone').onclick=()=>dialog.close();const again=$('#swapDetailAgain');
+function showSwapDetails(e){closeDayDetailSheet(true);const dialog=$('#swapDetailDialog'),hasSwap=!!latestSwap(e),editable=canEditCalendar();$('#swapDetailTitle').textContent=hasSwap?'换班详情':'排班详情';$('#swapDetailBody').innerHTML=`<div class="swap-current"><b>${esc(person(e.personId).name)} · ${esc(shift(e.shiftId).name)}</b><span>${esc(e.date)} · ${esc(time(shift(e.shiftId)))}</span></div>${swapDetails(e,editable)}<div class="swap-current-note"><b>当前排班备注</b><p>${esc(e.note||'暂无备注')}</p></div>${data.notes[e.date]?`<div class="swap-current-note"><b>日期备注</b><p>${esc(data.notes[e.date])}</p></div>`:''}`;$('#swapDetailClose').onclick=$('#swapDetailDone').onclick=()=>dialog.close();const again=$('#swapDetailAgain');
  $('#swapDetailBody').onclick=event=>{
    const button=event.target.closest('[data-edit-swap]');
    if(button)editSwapReason(button.dataset.editSwap,()=>dialog.close());
@@ -428,7 +463,7 @@ function showCalendarStats(prefix,monthEntries,count){
  $('#calendarStatsCards').innerHTML=`${card('今日出勤',attendance,'今日有时段的班次','♙','blue')}${card('当月排班',monthEntries.length,'所选月份排班人次','▦','green')}${card('团队成员',data.people.length,'已录入人员','☷','purple')}${card('当月已排天数',`${scheduledDays}/${count}`,'覆盖排班日期','◷','orange')}`;
  stats.showModal();
 }
-function calendar(){const y=month.getFullYear(),m=month.getMonth(),prefix=key(new Date(y,m,1)).slice(0,7), monthEntries=data.entries.filter(x=>x.date.startsWith(prefix)), count=new Date(y,m+1,0).getDate();
+function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.getMonth(),prefix=key(new Date(y,m,1)).slice(0,7), monthEntries=data.entries.filter(x=>x.date.startsWith(prefix)), count=new Date(y,m+1,0).getDate();
  const history=data.swaps||[];
  const personChanges=personSwapChanges(history,personFilter,shiftFilter);
  const swapPairs=swapPairsByDate(personFilter?history.filter(record=>[...record.before,...record.after]
@@ -460,7 +495,7 @@ function calendar(){const y=month.getFullYear(),m=month.getMonth(),prefix=key(ne
    filterToggle.setAttribute('aria-expanded',String(calendarFiltersOpen));
  };
  $('#holidayLink').onclick=()=>go('holidays');$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);bindMonthPicker('calendar');$('#calendarMonth').onchange=e=>{const target=e.target.value;if(!validMonth(target)){e.target.value=prefix;return;}selected=target+'-01';month=from(selected);render();};$('#today').onclick=()=>{selected=today;month=from(today);render();};$('#view').onchange=e=>{view=e.target.value;render();};$('#personFilter').onchange=e=>{personFilter=e.target.value;render();};$('#shiftFilter').onchange=e=>{shiftFilter=e.target.value;render();};if($('#checkSchedule'))$('#checkSchedule').onclick=()=>{closeCalendarTools(true);showScheduleReport(prefix);};$('#printSchedule').onclick=()=>{closeCalendarTools(true);printSchedule();};$('#export').onclick=()=>{closeCalendarTools(true);exportCSV(monthEntries.filter(matches),prefix);};
- document.querySelectorAll('[data-day]').forEach(el=>{el.onclick=()=>{selected=el.dataset.day;month=from(selected);render();document.querySelector('[data-day="'+selected+'"]')?.focus({preventScroll:true});};el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click();}};});document.querySelectorAll('[data-add]').forEach(el=>el.onclick=e=>{e.stopPropagation();entryDialog(null,el.dataset.add);});bindEntries();detail(swapPairs.get(selected),personChanges.get(selected));
+ document.querySelectorAll('[data-day]').forEach(el=>{el.onclick=()=>{selected=el.dataset.day;month=from(selected);render();focusCalendarDay();openDayDetailSheet();};el.onkeydown=e=>{if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();el.click();}};});document.querySelectorAll('[data-add]').forEach(el=>el.onclick=e=>{e.stopPropagation();entryDialog(null,el.dataset.add);});bindEntries();detail(swapPairs.get(selected),personChanges.get(selected));
 }
 function closeCalendarTools(restoreFocus=false){
  const toggle=$('#calendarToolsToggle');
@@ -518,9 +553,10 @@ async function showScheduleReport(target){
  }catch(error){toast(error.message);}finally{if(button?.isConnected){button.disabled=false;button.textContent='检查实际排班';}}
 }
 function move(delta){if(view==='week'){const d=from(selected);d.setDate(d.getDate()+delta*7);selected=key(d);month=d;}else{month=new Date(month.getFullYear(),month.getMonth()+delta,1);selected=key(month);}render();}
-function detail(pairs,personChanges){const d=from(selected),entries=data.entries.filter(e=>e.date===selected&&matches(e)).sort(byShiftOrder),note=data.notes[selected];$('#detail').innerHTML=`<div class="detail-title"><div><div class="eyebrow">日程详情</div><h2>${d.getMonth()+1}月${d.getDate()}日</h2><p>${d.getFullYear()}年 · ${weekdays[d.getDay()]} ${selected===today?' · 今天':''}</p></div><div class="day-detail-badges"><span class="badge blue">${entries.length} 条</span>${daySwapBadge(pairs,selected)}</div></div>${holidayDetail(selected)}${personSwapComparison(personChanges,selected)}<div class="detail-section">当日排班 <button class="text-button" id="detailAdd">＋ 添加</button></div>${entries.length?entries.map(e=>{const p=person(e.personId),s=shift(e.shiftId),change=latestSwap(e);return `<div class="d-entry" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} role="button" tabindex="0"><div class="row"><b>${esc(p.name)} ${change?swapMark():''}</b><span class="badge ${s.color}">${esc(s.name)}</span></div><p>${esc(p.department||'未分组')} · ${esc(time(s))}</p>${change?`<p class="view-swap-link">查看换班详情</p>`:''}${e.note?`<p class="full-remark">排班备注：${esc(e.note)}</p>`:''}</div>`;}).join(''):'<div class="empty">暂无符合条件的排班</div>'}<div class="detail-section">日期备注 <button class="text-button" id="noteEdit">${note?'编辑':'＋ 添加'}</button></div>${note?`<div class="note-box">${esc(note)}</div>`:'<div class="empty">暂无日期备注</div>'}`;$('#detailAdd').onclick=()=>entryDialog(null,selected);$('#noteEdit').onclick=()=>noteDialog(selected);bindEntries();}
+function detail(pairs,personChanges){const d=from(selected),entries=data.entries.filter(e=>e.date===selected&&matches(e)).sort(byShiftOrder),note=data.notes[selected];$('#detail').innerHTML=`<div class="detail-title"><div><div class="eyebrow">日程详情</div><h2 id="dayDetailTitle">${d.getMonth()+1}月${d.getDate()}日</h2><p>${d.getFullYear()}年 · ${weekdays[d.getDay()]} ${selected===today?' · 今天':''}</p></div><div class="day-detail-badges"><span class="badge blue">${entries.length} 条</span>${daySwapBadge(pairs,selected)}</div><button type="button" class="icon day-detail-close" id="dayDetailClose" aria-label="关闭当天排班">×</button></div>${holidayDetail(selected)}${personSwapComparison(personChanges,selected)}<div class="detail-section">当日排班 <button class="text-button" id="detailAdd">＋ 添加</button></div>${entries.length?entries.map(e=>{const p=person(e.personId),s=shift(e.shiftId),change=latestSwap(e);return `<div class="d-entry" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} role="button" tabindex="0"><div class="row"><b>${esc(p.name)} ${change?swapMark():''}</b><span class="badge ${s.color}">${esc(s.name)}</span></div><p>${esc(p.department||'未分组')} · ${esc(time(s))}</p>${change?`<p class="view-swap-link">查看换班详情</p>`:''}${e.note?`<p class="full-remark">排班备注：${esc(e.note)}</p>`:''}</div>`;}).join(''):'<div class="empty">暂无符合条件的排班</div>'}<div class="detail-section">日期备注 <button class="text-button" id="noteEdit">${note?'编辑':'＋ 添加'}</button></div>${note?`<div class="note-box">${esc(note)}</div>`:'<div class="empty">暂无日期备注</div>'}`;$('#dayDetailClose').onclick=()=>closeDayDetailSheet(true);$('#detailAdd').onclick=()=>entryDialog(null,selected);$('#noteEdit').onclick=()=>noteDialog(selected);bindEntries();}
 function bindEntries(){document.querySelectorAll('[data-entry]').forEach(el=>{if(!canEditCalendar()&&el.classList.contains?.('text-button'))el.textContent='查看';el.onclick=e=>{e.stopPropagation();const entry=data.entries.find(x=>x.id===el.dataset.entry);if(!entry)return;if(el.dataset.viewSwap==='true'||!canEditCalendar())showSwapDetails(entry);else entryDialog(entry);};if(el.tagName!=='BUTTON')el.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();el.click();}};});}
 function modal(title,body,handler,del,submitLabel='保存'){
+  closeDayDetailSheet(true);
   $('#modalTitle').textContent=title;
   $('#modalBody').innerHTML=body;
   $('#modalError').textContent='';
