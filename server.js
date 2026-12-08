@@ -11,7 +11,9 @@ const {version}=require('./package.json');
 const {scheduleData}=deployment;
 const recovery=require('./calendar-clear-recovery');
 const myShifts=require('./my-shifts');
+const {createStaticServer}=require('./static-assets');
 const settings=deployment.config();
+const sendStatic=createStaticServer(path.join(__dirname,'public'),version,settings.production);
 if(settings.production)process.umask(0o077);
 const root = process.env.SCHEDULE_DATA_DIR || path.join(__dirname, 'data');
 const dbPath = path.join(root, 'schedule.json');
@@ -199,13 +201,7 @@ const server=http.createServer(async(req,res)=>{
   const audit = auditRequests?.(req,res,p,ip) ?? {};
   try{
     if(p==='/healthz'&&req.method==='GET')return json(res,200,{ok:true,version});
-    if(!p.startsWith('/api/')){
-      const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'}, file=files[p];
-      if(!file){res.writeHead(404);return res.end('Not found');}
-      const content=fs.readFileSync(path.join(__dirname,'public',file),'utf8');
-      res.writeHead(200,{'Cache-Control':'no-cache','Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});
-      return res.end(file==='index.html'?content.replaceAll('__APP_VERSION__',version):content);
-    }
+    if(!p.startsWith('/api/'))return sendStatic(req,res,p);
     if(req.method!=='GET'&&req.headers.origin&&req.headers.origin!==`http://${req.headers.host}`&&req.headers.origin!==`https://${req.headers.host}`)return json(res,403,{error:'请求来源不受信任'});
     if(p==='/api/login'&&req.method==='POST'){
       const b=await read(req), a=attempts.get(ip)||{count:0,time:Date.now()};if(Date.now()-a.time>600000){a.count=0;a.time=Date.now();}if(a.count>=10)return json(res,429,{error:'尝试次数过多，请十分钟后再试'});

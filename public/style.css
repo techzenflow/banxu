@@ -455,3 +455,9 @@
   #refreshMyShifts{min-height:42px}
   .app>main>.my-shifts-header{display:none}
 }
+
+/* Keep the full year and month readable regardless of browser language. */
+.month-picker-field input[type=month]{width:136px;color:transparent}
+.month-picker-field input[type=month]::-webkit-datetime-edit{opacity:0}
+.month-picker-value{position:absolute;left:12px;right:36px;color:#1c2939;white-space:nowrap;font-weight:650;pointer-events:none}
+.month-picker-field:focus-within input[type=month]{border-color:#7091f0}

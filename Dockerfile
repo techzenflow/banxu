@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY package.json server.js my-shifts.js calendar-clear-recovery.js deployment.js backup.js audit.js smart-schedule.js schedule-report.js weekend-schedule.js attendance-patterns.js rest-patterns.js china-holidays.js ./
+COPY package.json server.js static-assets.js my-shifts.js calendar-clear-recovery.js deployment.js backup.js audit.js smart-schedule.js schedule-report.js weekend-schedule.js attendance-patterns.js rest-patterns.js china-holidays.js ./
 COPY public ./public
 RUN mkdir /app/data
 USER root
