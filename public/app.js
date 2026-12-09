@@ -363,15 +363,16 @@ function calendarChip(e,compact=false){
   const hint=[label,change?'点击查看换班详情':e.note?'点击查看备注':''].filter(Boolean).join(' · ');
   return `<button class="chip ${s.color}${compact?' smart-name-chip':''}" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} title="${esc(hint)}"><span class="chip-name">${esc(compact?p.name:label)}</span>${change?swapMark():''}</button>`;
 }
+const defaultMobileRosterLimit=3;
 const mobileRosterLimits=[1,2,3,4,5];
-const mobileRosterLimitOptions=mobileRosterLimits.map(n=>({id:String(n),name:n===2?'2 人（默认）':n+' 人'}));
+const mobileRosterLimitOptions=mobileRosterLimits.map(n=>({id:String(n),name:n+' 人'+(n===defaultMobileRosterLimit?'（默认）':'')}));
 const desktopRosterOptions=[{id:'all',name:'全部（默认）'},...Array.from({length:30},(_,i)=>({id:String(i+1),name:(i+1)+' 人'}))];
-const mobileRosterLimit=account=>mobileRosterLimits.includes(account?.mobileRosterLimit)?account.mobileRosterLimit:2;
+const mobileRosterLimit=account=>mobileRosterLimits.includes(account?.mobileRosterLimit)?account.mobileRosterLimit:defaultMobileRosterLimit;
 function visibleRosterPeople(entries,limit){
   const distinct=[...new Set(entries.map(entry=>entry.personId))];
   return {shown:new Set(distinct.slice(0,limit)),more:Math.max(0,distinct.length-limit)};
 }
-function mobileDayRoster(entries,limit=2){
+function mobileDayRoster(entries,limit=defaultMobileRosterLimit){
  const {shown,more}=visibleRosterPeople(entries,limit);
  const names=[...shown].map(id=>esc(person(id).name));
  return names.length?'<div class="mobile-day-roster" hidden aria-hidden="true">'+names.map(name=>'<span class="mobile-day-name">'+name+'</span>').join('')+
@@ -1630,7 +1631,7 @@ function settings(){
           <label for="desktopRosterLimit">电脑日历每格最多显示</label>
           <select id="desktopRosterLimit" aria-describedby="mobileRosterLimitHint" ${rosterSupported?'':'disabled'}>${options(desktopRosterOptions,String(account.desktopRosterLimit??'all'))}</select>
         </div>
-        <p id="mobileRosterLimitHint">${rosterSupported?'仅影响本账号的日历格子，超出人数用「+N」表示。点击日期可查看完整名单。':'当前服务版本还不支持保存此设置，请升级服务后再试。'}</p>
+        <p id="mobileRosterLimitHint">${rosterSupported?'仅影响本账号的日历格子，超出人数用「+N」表示。点击日期可查看完整名单。':'当前运行的服务是旧版。请更新并重启班序；仅刷新网页无法启用。'}</p>
       </section>
     </div>`;
   $('#password').onclick=()=>modal('修改密码',`<label>当前密码<input type="password" name="old" required autocomplete="current-password"></label><label>新密码<input type="password" name="password" minlength="8" required autocomplete="new-password"></label><label>确认新密码<input type="password" name="confirm" minlength="8" required autocomplete="new-password"></label>`,async b=>{

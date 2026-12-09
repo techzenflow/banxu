@@ -345,7 +345,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const mobileRoster=vm.runInContext(`(()=>{
       const [a,b,c]=data.people;
       const slots=[a,a,b,c].map(p=>({personId:p.id}));
-      return {many:mobileDayRoster(slots),few:mobileDayRoster(slots.slice(0,3)),none:mobileDayRoster([]),first:a.name,second:b.name,third:c.name};
+      return {many:mobileDayRoster(slots,2),few:mobileDayRoster(slots.slice(0,3),2),none:mobileDayRoster([]),first:a.name,second:b.name,third:c.name};
     })()`,context);
     assert.match(mobileRoster.many,/class="mobile-day-roster" hidden/);
     assert.equal((mobileRoster.many.match(/class="mobile-day-name"/g)||[]).length,2);
@@ -364,8 +364,8 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.match(rosterLimits.one,/class="mobile-day-more">\+2</);
     assert.equal((rosterLimits.five.match(/class="mobile-day-name"/g)||[]).length,3);
     assert.doesNotMatch(rosterLimits.five,/mobile-day-more/);
-    assert.equal(rosterLimits.bad,2);
-    assert.equal(rosterLimits.missing,2);
+    assert.equal(rosterLimits.bad,3);
+    assert.equal(rosterLimits.missing,3);
     const kept=vm.runInContext(`(()=>{
       page='calendar';selected='2026-12-09';month=from(selected);view='month';
       const [a,b]=data.people;const [s,t]=data.shifts;

@@ -233,7 +233,7 @@ async function testApi(){
     assert.equal(displayPrefs.mobileRosterLimit,1);
     assert.equal(displayPrefs.desktopRosterLimit,4);
     const adminDisplay=(await req('data',admin)).value.account;
-    assert.equal(adminDisplay.mobileRosterLimit,2);
+    assert.equal(adminDisplay.mobileRosterLimit,3);
     assert.equal(adminDisplay.desktopRosterLimit,null);
     assert.ok((await req('data',admin)).value.accounts.every(a=>!Object.hasOwn(a,'mobileRosterLimit')));
     await req('preferences',viewer,{defaultCalendarView:'week'});
