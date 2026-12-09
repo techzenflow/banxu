@@ -1143,7 +1143,37 @@ function renderSmartPreview(plan){const s=plan.summary,days=Array.from({length:s
  bindPreviewTableControls();
  if(plan.existingCount)$('#replaceSmart').onchange=e=>{$('#publishSmart').disabled=!e.target.checked;};$('#publishSmart').onclick=async()=>{const button=$('#publishSmart');button.disabled=true;button.textContent='正在应用…';$('#publishError').textContent='';try{data=await api('smart/publish',{month:plan.month,roster:plan.roster,restMode:plan.restMode||'single',maxWorkDays:plan.maxWorkDays??'auto',optimization:plan.optimization??'min-cross',signature:plan.signature,replace:!!$('#replaceSmart')?.checked});selected=plan.month+'-01';month=from(selected);view='month';personFilter='';shiftFilter='';smartPreview=null;go('calendar');toast('智能排班已应用到日历');}catch(error){$('#publishError').textContent=error.message;button.textContent='确认应用到日历';button.disabled=plan.existingCount&&!$('#replaceSmart').checked;}};
 }
-function list(){table('排班记录','查阅、筛选和编辑所有排班明细。','<button class="secondary" id="export">导出筛选结果</button>',['日期','姓名','部门','班次','时间','备注','操作'],'');$('#tableTools').innerHTML=`<input id="search" placeholder="搜索姓名、备注…">${monthSelectors('list',key(month).slice(0,7),true)}<select id="listPerson">${options(data.people,'','全部人员')}</select><select id="listShift">${options(data.shifts,'','全部班次')}</select>`;let filtered=[];const update=()=>{const q=$('#search').value.trim(),m=$('#listMonth').value,p=$('#listPerson').value,s=$('#listShift').value;filtered=data.entries.filter(e=>(!m||e.date.startsWith(m+'-'))&&(!p||e.personId===p)&&(!s||e.shiftId===s)&&(!q||(person(e.personId).name+e.note).includes(q))).sort((a,b)=>a.date.localeCompare(b.date));$('#rows').innerHTML=filtered.length?filtered.map(e=>`<tr><td>${e.date}</td><td>${esc(person(e.personId).name)}</td><td>${esc(person(e.personId).department)}</td><td><span class="badge ${shift(e.shiftId).color}">${esc(shift(e.shiftId).name)}</span></td><td>${esc(time(shift(e.shiftId)))}</td><td>${esc(e.note||'—')}</td><td><button class="text-button" data-entry="${esc(e.id)}">编辑</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty">未找到排班记录</td></tr>';bindEntries();};bindMonthPicker('list');$('#tableTools').oninput=update;$('#tableTools').onchange=update;$('#listAllMonths').onclick=()=>{const input=$('#listMonth');input.value='';input.dispatchEvent(new Event('change',{bubbles:true}));};$('#export').onclick=()=>exportCSV(filtered,$('#listMonth').value||'全部');update();}
+function list(){
+ const oldMonth=$('#listMonth'),oldPanel=oldMonth?.closest('.table-panel'),scroll=document.scrollingElement;
+ const scope=JSON.stringify([data.account.id,activeCalendarId]);
+ // Only preserve filters when redrawing the same calendar's currently open list.
+ const restore=oldMonth&&oldPanel?.dataset.recordsScope===scope?{
+  month:oldMonth.value,query:$('#search').value,personId:$('#listPerson').value,shiftId:$('#listShift').value,
+  top:scroll?.scrollTop,left:scroll?.scrollLeft,panelTop:oldPanel.scrollTop,panelLeft:oldPanel.scrollLeft
+ }:null;
+ table('排班记录','查阅、筛选和编辑所有排班明细。','<button class="secondary" id="export">导出筛选结果</button>',['日期','姓名','部门','班次','时间','备注','操作'],'');
+ const tools=$('#tableTools'),rows=$('#rows');
+ tools.innerHTML=`<input id="search" placeholder="搜索姓名、备注…">${monthSelectors('list',restore?.month??key(month).slice(0,7),true)}<select id="listPerson">${options(data.people,restore?.personId||'','全部人员')}</select><select id="listShift">${options(data.shifts,restore?.shiftId||'','全部班次')}</select>`;
+ const query=$('#search'),monthInput=$('#listMonth'),personInput=$('#listPerson'),shiftInput=$('#listShift'),panel=tools.closest('.table-panel');
+ panel.dataset.recordsScope=scope;
+ query.value=restore?.query||'';
+ let filtered=[];
+ function update(){
+  const q=query.value.trim(),m=monthInput.value,p=personInput.value,s=shiftInput.value;
+  filtered=data.entries.filter(e=>(!m||e.date.startsWith(m+'-'))&&(!p||e.personId===p)&&(!s||e.shiftId===s)&&(!q||(person(e.personId).name+e.note).includes(q))).sort((a,b)=>a.date.localeCompare(b.date));
+  rows.innerHTML=filtered.length?filtered.map(e=>`<tr><td>${e.date}</td><td>${esc(person(e.personId).name)}</td><td>${esc(person(e.personId).department)}</td><td><span class="badge ${shift(e.shiftId).color}">${esc(shift(e.shiftId).name)}</span></td><td>${esc(time(shift(e.shiftId)))}</td><td>${esc(e.note||'—')}</td><td><button class="text-button" data-entry="${esc(e.id)}">编辑</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty">未找到排班记录</td></tr>';
+  bindEntries(rows);
+ }
+ bindMonthPicker('list');
+ tools.oninput=tools.onchange=update;
+ $('#listAllMonths').onclick=()=>{monthInput.value='';monthInput.dispatchEvent(new Event('change',{bubbles:true}));};
+ $('#export').onclick=()=>exportCSV(filtered,monthInput.value||'全部');
+ update();
+ if(restore){
+  panel.scrollTop=restore.panelTop;panel.scrollLeft=restore.panelLeft;
+  if(scroll){scroll.scrollTop=restore.top;scroll.scrollLeft=restore.left;}
+ }
+}
 function people(){
  table('人员管理','拖动手柄调整人员顺序，或一键置顶；该顺序用于排班预览和人员排班表。','<div class="calendar-heading-actions"><button class="secondary" id="batchPeople">批量编辑</button><button class="primary" id="addPerson">＋ 添加人员</button></div>',['顺序','姓名','所属部门','累计排班','操作'],data.people.map((p,i)=>`<tr class="sortable-row" data-sort-row="${esc(p.id)}"><td><div class="shift-order-controls">${sortGrip(p.id,p.name)}<b>${i+1}</b><button type="button" class="secondary shift-order" data-move-person="${esc(p.id)}" ${i===0?'disabled':''}>置顶</button></div></td><td><b>${esc(p.name)}</b></td><td>${esc(p.department||'未分组')}</td><td>${data.entries.filter(e=>e.personId===p.id).length}</td><td><button class="text-button" data-person="${esc(p.id)}">编辑</button></td></tr>`).join(''));
  let busy=false;
