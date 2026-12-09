@@ -36,7 +36,7 @@ jobs:
           done
           docker run --rm --platform linux/amd64 --env NODE_ENV=test \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" \
-            --workdir /src banxu-alpine-check:amd64 sh -ec 'npm run check && npm test'
+            --workdir /src banxu-alpine-check:amd64 sh -ec 'unset HOST PORT SCHEDULE_DATA_DIR NODE_ENV; npm run check && npm test'
       - name: Sign in to Docker Hub
         uses: docker/login-action@v4
         with:
