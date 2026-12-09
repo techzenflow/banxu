@@ -97,6 +97,35 @@ async function testNavigation(){
   assert.equal(context.fixture.account.defaultCalendarId,'team');
   assert.equal(element('#calendarSelect').value,secondary);
   assert.match(element('#content').innerHTML,new RegExp('data-default-calendar="'+secondary+'"'));
+
+  // The same date set backs ordinary selection and temporary range selection.
+  const picker=element('#manualDatesGrid');
+  picker.querySelector=()=>null;
+  element('#manualDatesCount').focus=()=>{};
+  const selectDay=date=>picker.onclick({target:{closest:()=>({dataset:{manualDate:date}})}});
+  const next=()=>element('#manualDatesNext').onclick();
+  const prev=()=>element('#manualDatesPrev').onclick();
+  const range=()=>element('#manualDatesRange').onclick();
+  const manual=vm.runInContext("bindManualDates('2028-02-27',()=>new Map(),()=>{})",context);
+  manual.draw();
+  assert.deepEqual([...manual.picked],['2028-02-27']);
+  range();
+  next();selectDay('2028-03-02');prev();selectDay('2028-02-28'); // reverse direction; includes leap day
+  assert.equal(manual.selectingRange,false);
+  assert.deepEqual([...manual.picked],['2028-02-27','2028-02-28','2028-02-29','2028-03-01','2028-03-02']);
+  selectDay('2028-02-29');
+  assert.equal(manual.picked.has('2028-02-29'),false);
+  element('#manualDatesClear').onclick();
+  range();selectDay('2028-02-29');next();next();next();selectDay('2028-05-31');
+  assert.equal(manual.picked.size,93);
+  assert.equal(manual.selectingRange,false);
+  element('#manualDatesClear').onclick();
+  range();selectDay('2028-05-01');next();next();next();selectDay('2028-08-03');
+  assert.equal(manual.picked.size,0,'over-limit selection must leave the dates unchanged');
+  assert.equal(manual.selectingRange,true);
+  assert.match(element('#manualRangeHint').textContent,/93/);
+  range();selectDay('2028-08-03');
+  assert.deepEqual([...manual.picked],['2028-08-03']);
 }
 
 async function testApi(){

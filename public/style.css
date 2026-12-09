@@ -486,24 +486,7 @@
 #modal:has(.manual-batch) .modal-actions{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .manual-entry-note textarea{min-height:54px}
 .manual-batch{display:grid;gap:12px}
-.manual-mode,.manual-mode-panel{border:0;padding:0;margin:0;min-width:0}
-.manual-mode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;background:#f1f4f9;border:1px solid var(--border);border-radius:12px}
-.manual-date-modes{grid-template-columns:repeat(3,minmax(0,1fr))}
-.manual-date-modes label{text-align:center}
-.manual-batch [hidden]{display:none!important}
-.manual-date-modes + .manual-date-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
-.manual-date-modes + .manual-date-fields:has(#manualEndLabel[hidden]){grid-template-columns:minmax(0,1fr)}
-.manual-mode legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.manual-mode label{position:relative;display:block;margin:0;border-radius:8px;padding:9px 12px;color:#53647a;cursor:pointer}
-.manual-mode label:has(input:checked){background:#fff;color:#284eb2;box-shadow:0 1px 5px #192f5720}
-.manual-mode label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
-.manual-mode input{position:absolute;opacity:0;width:1px;height:1px}
-.manual-mode span{display:grid;gap:2px}
-.manual-mode b{font-size:14px}
-.manual-mode small{font-size:11px;font-weight:400}
-.manual-mode-panel[hidden]{display:none!important}
-.manual-date-fields{gap:10px}
-.manual-date-fields label,.manual-entry-note{margin:0}
+.manual-entry-note{margin:0}
 .manual-assignment-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
 .manual-assignment-layout section{background:#fff;padding:12px;border-radius:10px}
 .manual-shift-choices{display:flex;gap:6px;flex-wrap:wrap;max-height:116px}
@@ -522,7 +505,16 @@
 .manual-people-pane .manual-batch-people .empty{grid-column:1/-1}
 .manual-summary{display:block;background:#eff4ff;color:#2d51a3;border-radius:8px;padding:9px 12px;margin:10px 0 0;font-size:13px;overflow-wrap:anywhere}
 .manual-note{color:#5e6e84;font-size:12px;line-height:1.5;margin:8px 0 0}
-.manual-date-picker{margin-top:12px;border:1px solid var(--border);border-radius:10px;padding:10px}
+.manual-date-picker{border:1px solid var(--border);border-radius:10px;background:#fff;min-width:0}
+.manual-date-summary{display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;list-style:none}
+.manual-date-summary::-webkit-details-marker{display:none}
+.manual-date-summary span{margin-left:auto;color:#38599d;font-size:13px;font-variant-numeric:tabular-nums}
+.manual-date-summary::after{content:"";width:6px;height:6px;border:solid #53647a;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 3px 3px}
+.manual-date-picker[open] .manual-date-summary::after{transform:rotate(225deg);margin-bottom:0}
+.manual-date-panel{border-top:1px solid var(--border);padding:8px 10px}
+.manual-date-panel>.manual-note{margin:0 0 5px}
+.manual-date-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.manual-date.range-start{box-shadow:inset 0 0 0 2px var(--accent);text-decoration:underline}
 .manual-date-nav{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 8px}
 .manual-date-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
 .manual-weekday{color:#5e6e84;padding:3px 0;font-size:12px}
@@ -540,8 +532,6 @@
   #modal:has(.manual-batch) form{padding:14px}
   #modal:has(.manual-batch) .modal-head{margin-bottom:10px}
   .manual-batch{gap:9px}
-  .manual-mode label{padding:8px}
-  .manual-date-fields input,.manual-date-fields select{width:100%;font-size:16px;padding:7px 6px}
   .manual-people-pane .manual-batch-people{grid-template-columns:1fr;max-height:152px}
   .manual-date{min-height:36px}
   .manual-shift-choices{max-height:100px}

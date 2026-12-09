@@ -652,34 +652,29 @@ function entryDialog(entry,date=selected){
   $('#swapFromEntry').onclick=()=>{$('#modal').close();swapDialog(entry.id);};
 }
 function newEntryDialog(date){
-  const drafts=new Map(),batchDraft={assignments:new Map(),existing:[]};
-  let activeDraft,dateMode='single',datesPicker,batchOpened=false;
+  const drafts=new Map(),additions=new Map();
+  let activeDraft,datesPicker;
   let currentShift=data.shifts[0]?.id;
   modal('新建排班',`<div class="manual-batch">
-    <fieldset class="manual-mode manual-date-modes" aria-label="日期方式">
-      <legend class="visually-hidden">日期方式</legend>
-      <label><input type="radio" name="manualMode" value="single" checked><span><b>单日</b></span></label>
-      <label><input type="radio" name="manualMode" value="range"><span><b>连续日期</b></span></label>
-      <label><input type="radio" name="manualMode" value="dates"><span><b>勾选日期</b></span></label>
-    </fieldset>
-    <div id="manualRangeFields" class="two-col manual-date-fields">
-      <label><span id="manualStartLabel">日期</span><input type="date" name="date" value="${esc(date)}" required></label>
-      <label id="manualEndLabel" hidden>结束日期<input type="date" name="endDate" min="${esc(date)}" disabled></label>
-    </div>
-    <div id="manualDatesMode" hidden>
-      <section class="manual-date-picker" aria-label="选择多个日期">
+    <details class="manual-date-picker" id="manualDatesPicker">
+      <summary class="manual-date-summary"><b>排班日期</b><span id="manualDateSelection"></span></summary>
+      <div class="manual-date-panel" role="group" aria-label="选择排班日期">
         <div class="manual-date-nav">
           <button type="button" class="icon" id="manualDatesPrev" aria-label="上个月">‹</button>
           <b id="manualDatesMonth" aria-live="polite"></b>
           <button type="button" class="icon" id="manualDatesNext" aria-label="下个月">›</button>
         </div>
+        <p id="manualRangeHint" class="manual-note" aria-live="polite">点日期选中，再点取消；也可一次添加连续日期。</p>
         <div id="manualDatesGrid" class="manual-date-grid"></div>
         <div class="manual-date-footer">
           <details id="manualDatesSelected"><summary id="manualDatesCount"></summary><div id="manualDatesList" class="manual-date-list"></div></details>
-          <button type="button" class="text-button" id="manualDatesClear">清空</button>
+          <div class="manual-date-actions">
+            <button type="button" class="text-button" id="manualDatesRange">添加连续日期</button>
+            <button type="button" class="text-button" id="manualDatesClear">清空</button>
+          </div>
         </div>
-      </section>
-    </div>
+      </div>
+    </details>
     <p id="manualDateScope" class="manual-note"></p>
     <div class="manual-assignment-layout">
       <section class="manual-shift-pane" aria-labelledby="manualShiftHeading">
@@ -698,75 +693,58 @@ function newEntryDialog(date){
     <p id="manualBatchCount" class="manual-summary" aria-live="polite"></p>
     <label class="manual-entry-note">排班备注（可选）<textarea name="note" rows="2" maxlength="1000"></textarea></label>
     </div>`,async b=>{
-      const single=b.manualMode==='single',picked=b.manualMode==='dates';
-      const {assignments,existing}=single?draftFor(b.date):batchDraft;
+      if(datesPicker.selectingRange)throw Error('请选完连续日期，或取消连选');
+      const dates=[...datesPicker.picked].sort();
+      if(!dates.length)throw Error('请至少选择一个日期');
+      const {assignments,existing}=activeDraft;
       if(!assignments.size&&!existing.length)throw Error('请至少为一名人员选择班次');
       const records=[...assignments].map(([personId,shiftId])=>({personId,shiftId}));
-      if(picked){
-        const dates=[...datesPicker.picked].sort();
-        if(!dates.length)throw Error('请至少勾选一个日期');
-        data=await api('entry',{action:'batch-add-dates',dates,note:b.note,assignments:records});
-        selected=dates.includes(date)?date:dates[0];
-      }else{
-        const removed=existing.filter(entry=>!assignments.has(entry.personId));
-        if(removed.length&&!confirm(`保存后将取消 ${b.date} 的 ${removed.length} 条排班，确定继续？`))throw Error('已取消保存');
+      if(dates.length===1){
+        const [day]=dates,removed=existing.filter(entry=>!assignments.has(entry.personId));
+        if(removed.length&&!confirm(`保存后将取消 ${day} 的 ${removed.length} 条排班，确定继续？`))throw Error('已取消保存');
         const expected=existing.map(({id,personId,shiftId})=>({id,personId,shiftId}));
-        data=await api('entry',{action:single?'batch-update-day':'batch-add',date:b.date,endDate:single?undefined:b.endDate,note:b.note,assignments:records,expected});
-        selected=b.date;
+        data=await api('entry',{action:'batch-update-day',date:day,note:b.note,assignments:records,expected});
+      }else{
+        data=await api('entry',{action:'batch-add-dates',dates,note:b.note,assignments:records});
       }
-      month=from(selected);
+      selected=dates.includes(date)?date:dates[0];month=from(selected);
     },null,'保存排班');
   const search=$('#manualBatchSearch'),list=$('#manualBatchPeople'),shiftChoices=$('#manualShiftChoices');
-  const start=$('#modalBody input[name=date]'),end=$('#modalBody input[name=endDate]');
   const selectVisible=$('#manualSelectVisible');
-  const rangeFields=$('#manualRangeFields'),datesMode=$('#manualDatesMode'),endLabel=$('#manualEndLabel');
-  document.querySelectorAll('input[name=manualMode]').forEach(option=>option.onchange=()=>{
-    if(!option.checked)return;
-    if(dateMode==='single'&&option.value!=='single'&&!batchOpened){
-      const alreadyScheduled=new Set(activeDraft.existing.map(entry=>entry.personId));
-      for(const [id,shiftId] of activeDraft.assignments)if(!alreadyScheduled.has(id))batchDraft.assignments.set(id,shiftId);
-      batchOpened=true;
-    }
-    dateMode=option.value;
-    refreshDate();
-    $('#modalError').textContent='';
-  });
   function draftFor(day){
     if(!drafts.has(day)){
       const existing=data.entries.filter(entry=>entry.date===day);
-      drafts.set(day,{existing,assignments:new Map(existing.map(entry=>[entry.personId,entry.shiftId]))});
+      const byPerson=new Map(existing.map(entry=>[entry.personId,entry.shiftId]));
+      drafts.set(day,{existing,byPerson,assigned:new Map(byPerson)});
     }
     return drafts.get(day);
   }
+  // Only new assignments travel across dates. Existing shifts are edited for one day at a time.
+  function changeAssignment(id,shiftId){
+    const map=activeDraft.day?.byPerson.has(id)?activeDraft.day.assigned:additions;
+    if(shiftId){map.set(id,shiftId);activeDraft.assignments.set(id,shiftId);}
+    else{map.delete(id);activeDraft.assignments.delete(id);}
+  }
   function refreshDate(){
-    const picked=dateMode==='dates',range=dateMode==='range';
-    rangeFields.hidden=start.disabled=picked;
-    datesMode.hidden=!picked;
-    endLabel.hidden=end.disabled=!range;
-    end.required=range;
-    end.min=start.value;
-    $('#manualStartLabel').textContent=range?'开始日期':'日期';
-    activeDraft=dateMode==='single'?draftFor(start.value||date):batchDraft;
-    if(picked&&!datesPicker)datesPicker=bindManualDates(start.value||date,()=>batchDraft.assignments,updateSummary);
-    $('#manualDateScope').textContent=dateMode==='single'
-      ?'单日会带出已有排班。取消勾选已有人员，保存时会先请你确认。'
-      :picked?'可跨月勾选，最多 93 天。圆点表示所选人员中有人当天已有排班。遇到冲突，整批不保存。'
-      :'开始和结束日期都包含在内，最多 93 天。遇到冲突，整批不保存。';
+    const {picked}=datesPicker,day=picked.size===1?draftFor(picked.values().next().value):null;
+    const assignments=new Map(day?.assigned);
+    for(const [id,shiftId] of additions)if(!day?.byPerson.has(id))assignments.set(id,shiftId);
+    activeDraft={day,assignments,existing:day?.existing||[]};
+    $('#manualDateScope').textContent=!picked.size?'请选择排班日期。':picked.size===1
+      ?(day.existing.length?'已带出当天排班。取消已有排班前会请你确认。':'只为所选日期排班。')
+      :'多天只新增，不覆盖已有排班。圆点表示所选人员当天有人已排班。';
+    $('#modalError').textContent='';
     renderPeople();
   }
   function updateSummary(){
     const {assignments}=activeDraft,totals=new Map();
     for(const id of assignments.values())totals.set(id,(totals.get(id)||0)+1);
-    const days=dateMode==='dates'?(datesPicker?.picked.size||0):
-      dateMode==='range'&&start.value&&end.value&&end.value>=start.value
-        ?1+Math.round((Date.parse(end.value)-Date.parse(start.value))/86400000):dateMode==='single'?1:0;
+    const days=datesPicker.picked.size;
     const breakdown=[...totals].map(([id,count])=>shift(id).name+' '+count+' 人').join(' · ');
     $('#manualBatchCount').textContent=assignments.size
-      ?`已选 ${assignments.size} 人${days?' · '+days+' 天':''} · ${breakdown}`:'尚未选择人员';
+      ?`已选 ${assignments.size} 人 · ${days} 天 · ${breakdown}`:'尚未选择人员';
     return totals;
   }
-  start.onchange=refreshDate;
-  end.onchange=updateSummary;
   function filtered(){
     const query=search.value.trim().toLowerCase();
     return data.people.filter(p=>(p.name+' '+(p.department||'')).toLowerCase().includes(query));
@@ -790,7 +768,7 @@ function newEntryDialog(date){
       button.querySelector('[data-manual-total]').textContent=`${totals.get(id)||0} 人`;
     }
     $('#manualActiveShift').textContent=current?shift(current).name:'暂无班次';
-    if(dateMode==='dates')datesPicker?.draw();
+    datesPicker.draw();
     const checked=available.filter(p=>assignments.get(p.id)===current).length;
     selectVisible.disabled=!current||!available.length;
     selectVisible.checked=!!current&&available.length>0&&checked===available.length;
@@ -803,8 +781,8 @@ function newEntryDialog(date){
     if(!dataset.manualPerson||!currentShift)return;
     const assigned=assignments.get(dataset.manualPerson);
     if(assigned&&assigned!==currentShift)return;
-    if(checked)assignments.set(dataset.manualPerson,currentShift);
-    else if(assigned===currentShift)assignments.delete(dataset.manualPerson);
+    if(checked)changeAssignment(dataset.manualPerson,currentShift);
+    else if(assigned===currentShift)changeAssignment(dataset.manualPerson);
     renderPeople();
     Array.from(list.querySelectorAll('[data-manual-person]')).find(input=>input.dataset.manualPerson===dataset.manualPerson)?.focus();
   };
@@ -822,11 +800,12 @@ function newEntryDialog(date){
     if(!currentShift)return;
     for(const p of filtered()){
       const assigned=assignments.get(p.id);
-      if(selectVisible.checked&&!assigned)assignments.set(p.id,currentShift);
-      if(!selectVisible.checked&&assigned===currentShift)assignments.delete(p.id);
+      if(selectVisible.checked&&!assigned)changeAssignment(p.id,currentShift);
+      if(!selectVisible.checked&&assigned===currentShift)changeAssignment(p.id);
     }
     renderPeople();
   };
+  datesPicker=bindManualDates(date,()=>activeDraft.assignments,refreshDate);
   refreshDate();
 }
 const sortedEntries=()=>data.entries.slice().sort((a,b)=>a.date.localeCompare(b.date)||person(a.personId).name.localeCompare(person(b.personId).name,'zh-CN'));
@@ -971,43 +950,59 @@ function swaps({query='',kind=''}={}){
   update();
 }
 function bindManualDates(startDate,getAssignments,onChange){
-  const picked=new Set([startDate]),original=from(startDate),picker=$('#manualDatesGrid');
-  let cursor=new Date(original.getFullYear(),original.getMonth(),1);
+  const limit=93,picked=new Set([startDate]),original=from(startDate),picker=$('#manualDatesGrid');
+  const rangeButton=$('#manualDatesRange'),rangeHint=$('#manualRangeHint');
+  let cursor=new Date(original.getFullYear(),original.getMonth(),1),rangeStart=null,rangeError='';
   function draw(){
     const y=cursor.getFullYear(),m=cursor.getMonth(),prefix=key(cursor).slice(0,7);
     const dateCount=new Date(y,m+1,0).getDate(),offset=(cursor.getDay()+6)%7;
-    const assignments=getAssignments();
-    const busy=new Set(data.entries.filter(e=>assignments.has(e.personId)&&e.date.startsWith(prefix)).map(e=>e.date));
+    const assignments=getAssignments(),selecting=rangeStart!==null;
+    const busy=new Set(picked.size>1?data.entries.filter(e=>assignments.has(e.personId)&&e.date.startsWith(prefix)).map(e=>e.date):[]);
     const labels=['一','二','三','四','五','六','日'].map(d=>`<span class="manual-weekday" aria-label="星期${d}">${d}</span>`).join('');
     picker.innerHTML=labels+'<span aria-hidden="true"></span>'.repeat(offset)+Array.from({length:dateCount},(_,i)=>{
-      const day=key(new Date(y,m,i+1)),hasEntry=busy.has(day),selected=picked.has(day);
-      return `<button type="button" data-manual-date="${day}" class="manual-date${hasEntry?' has-entry':''}" aria-label="${day}${hasEntry?'，已有排班':''}" aria-pressed="${selected}" ${picked.size>=93&&!selected?'disabled':''}>${i+1}</button>`;
+      const day=key(new Date(y,m,i+1)),hasEntry=busy.has(day),selected=picked.has(day),anchor=day===rangeStart;
+      return `<button type="button" data-manual-date="${day}" class="manual-date${hasEntry?' has-entry':''}${anchor?' range-start':''}" aria-label="${day}${hasEntry?'，已有排班':''}${anchor?'，连续日期起点':''}" aria-pressed="${selected}" ${!selecting&&picked.size>=limit&&!selected?'disabled':''}>${i+1}</button>`;
     }).join('');
     $('#manualDatesMonth').textContent=monthLabel(prefix);
     $('#manualDatesPrev').disabled=prefix<='2000-01';
     $('#manualDatesNext').disabled=prefix>='2099-12';
+    $('#manualDateSelection').textContent=picked.size===1?picked.values().next().value:picked.size?`已选 ${picked.size} 天`:'请选择日期';
     $('#manualDatesCount').textContent=`已选 ${picked.size} 天`;
     $('#manualDatesList').innerHTML=[...picked].sort().map(day=>`<button type="button" class="secondary" data-remove-manual-date="${day}" aria-label="移除 ${day}">${day} ×</button>`).join('')||'<span>还未选择日期</span>';
-    $('#manualDatesClear').disabled=!picked.size;
-    onChange();
+    $('#manualDatesClear').disabled=!picked.size&&!selecting;
+    rangeButton.textContent=selecting?'取消连选':'添加连续日期';
+    rangeButton.disabled=!selecting&&picked.size>=limit;
+    rangeHint.textContent=rangeError||(selecting?(rangeStart?`起点 ${rangeStart}，请选择另一个端点。`:'请选择连续日期的起点，可跨月。'):
+      picked.size>=limit?`已达 ${limit} 天上限，可取消部分日期再选。`:'点日期选中，再点取消；也可一次添加连续日期。');
   }
-  $('#manualDatesPrev').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()-1,1);draw();};
-  $('#manualDatesNext').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()+1,1);draw();};
-  $('#manualDatesClear').onclick=()=>{picked.clear();draw();$('#manualDatesCount').focus();};
+  $('#manualDatesPrev').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()-1,1);draw();if($('#manualDatesPrev').disabled)$('#manualDatesNext').focus();};
+  $('#manualDatesNext').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()+1,1);draw();if($('#manualDatesNext').disabled)$('#manualDatesPrev').focus();};
+  rangeButton.onclick=()=>{rangeStart=rangeStart===null?'':null;rangeError='';draw();};
+  $('#manualDatesClear').onclick=()=>{picked.clear();rangeStart=null;rangeError='';onChange();$('#manualDatesCount').focus();};
   $('#manualDatesList').onclick=event=>{
     const day=event.target.closest('[data-remove-manual-date]')?.dataset.removeManualDate;
-    if(day){picked.delete(day);draw();$('#manualDatesCount').focus();}
+    if(day){picked.delete(day);rangeError='';onChange();$('#manualDatesCount').focus();}
   };
   picker.onclick=event=>{
     const button=event.target.closest('[data-manual-date]');
     if(!button||button.disabled)return;
     const day=button.dataset.manualDate;
-    if(picked.has(day))picked.delete(day);
-    else if(picked.size<93)picked.add(day);
-    draw();
+    rangeError='';
+    if(rangeStart===''){rangeStart=day;draw();}
+    else if(rangeStart!==null){
+      const [first,last]=[rangeStart,day].sort(),next=new Set(picked),d=from(first);
+      for(let date=first;date<=last&&next.size<=limit;date=key(d)){
+        next.add(date);d.setDate(d.getDate()+1);
+      }
+      if(next.size>limit){rangeError=`合计最多选 ${limit} 天，请缩短范围或取消部分日期。`;draw();}
+      else{for(const date of next)picked.add(date);rangeStart=null;onChange();}
+    }else{
+      if(picked.has(day))picked.delete(day);else if(picked.size<limit)picked.add(day);
+      onChange();
+    }
     picker.querySelector('[data-manual-date="'+day+'"]')?.focus({preventScroll:true});
   };
-  return {picked,draw};
+  return {picked,draw,get selectingRange(){return rangeStart!==null;}};
 }
 function noteDialog(date){modal('编辑日期备注',`<label>日期<input value="${date}" readonly></label><label>备注<textarea name="note" maxlength="1000" placeholder="填写当天的公共事项…">${esc(data.notes[date]||'')}</textarea></label>`,async b=>{data=await api('note',{date,note:b.note});});}
 function table(title,desc,action,headers,body){$('#content').innerHTML=heading(title,desc,action)+`<div class="table-panel"><div id="tableTools" class="table-toolbar"></div><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody id="rows">${body}</tbody></table></div>`;}
