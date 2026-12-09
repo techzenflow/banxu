@@ -276,7 +276,10 @@ async function testApi(){
     assert.equal((await req('data',viewer)).value.account.defaultCalendarId,privateCalendar);
     assert.equal((await req(summary,viewer)).value.today.length,2);
     await req('person',viewer,{action:'delete',id:p.b.id},privateCalendar,409);
+    const unknown=await req('person',viewer,{action:'delete-typo',id:p.a.id,name:'不应改名'},privateCalendar,400);
+    assert.equal(unknown.value.error,'不支持的人员操作');
     const preview=(await req('person',viewer,{action:'delete-preview',id:p.a.id},privateCalendar)).value;
+    assert.equal(preview.person.name,p.a.name);
     await req('person',viewer,{action:'force-delete',id:p.a.id,confirm:true,signature:preview.signature},privateCalendar);
     assert.equal((await req('shift-bindings',viewer,undefined,privateCalendar)).value.accounts[0].personId,null);
     const shared=(await req('calendars',admin,{action:'create',name:'Shared test',kind:'team',includeSelf:false,members:[{accountId:v.id,role:'edit'}]})).value.calendar.id;

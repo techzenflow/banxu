@@ -1182,20 +1182,32 @@ function people(){
  const saveOrder=async(id,target)=>{if(busy)return;const expectedIds=data.people.map(p=>p.id),ids=moveShiftOrder(expectedIds,id,target);if(!ids)return;busy=true;try{data=await api('person',{action:'reorder',ids,expectedIds});smartPreview=null;toast('人员顺序已保存');}catch(error){toast(error.message);}finally{busy=false;if(page==='people')people();}};
  $('#addPerson').onclick=()=>personDialog();$('#batchPeople').onclick=peopleBatchDialog;document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>personDialog(data.people.find(p=>p.id===b.dataset.person)));document.querySelectorAll('[data-move-person]').forEach(b=>b.onclick=()=>saveOrder(b.dataset.movePerson,0));bindDragSort(saveOrder,()=>busy);
 }
+function personDeletionError(error){
+ if((error.status===400&&error.message==='请输入姓名')||
+    (error.status===404&&error.message==='未找到接口')){
+   return '当前服务未识别强制删除请求。请确认页面和服务端使用同一版本，更新后刷新页面重试。没有删除任何记录。';
+ }
+ return error.message;
+}
 async function previewPersonDeletion(id){
  const calendar=activeCalendarId,dialog=$('#modal'),body=$('#modalBody'),contents=body.firstChild,button=$('#modalDelete');
  const isCurrent=()=>dialog.open&&body.firstChild===contents&&activeCalendarId===calendar;
  button.disabled=true;
+ $('#modalError').textContent='';
  try{
    const preview=await api('person',{action:'delete-preview',id},calendar);
    if(!isCurrent())return;
+   if(preview?.person?.id!==id||!preview.counts||!/^[a-f0-9]{64}$/.test(preview.signature||'')){
+     throw Error('未取得有效的删除预览，请确认页面和服务端使用同一版本后重试。没有删除任何记录。');
+   }
    const labels={entries:'条排班记录',roster:'项固定名单',exclusions:'条班次排除规则',restGroups:'组轮休规则',followGroups:'组跟班规则',smartMonths:'个月的智能排班记录',swaps:'条换班历史'};
    const affected=Object.entries(labels).filter(([key])=>preview.counts[key]>0);
    modal('强制删除人员',`<p class="hint">将从当前日历删除 <b>${esc(preview.person.name)}</b>，并清理以下关联数据。其他人员的排班保留。</p>
      <ul class="person-delete-impact">${affected.map(([key,label])=>`<li><b>${preview.counts[key]}</b> ${label}</li>`).join('')}</ul>
      <label class="calendar-self-check"><input type="checkbox" id="confirmPersonDeletion" required>确认删除该人员及关联数据</label>`,async()=>{
        if(activeCalendarId!==calendar)throw Error('日历已切换，请重新预览');
-       data=await api('person',{action:'force-delete',id,signature:preview.signature,confirm:true},calendar);
+       try{data=await api('person',{action:'force-delete',id,signature:preview.signature,confirm:true},calendar);}
+       catch(error){throw Error(personDeletionError(error));}
        if(personFilter===id)personFilter='';
        smartSelection=null;smartPreview=null;weekendContext='';
      },null,'确认强制删除');
@@ -1204,7 +1216,7 @@ async function previewPersonDeletion(id){
    submit.classList.add('danger');
    submit.disabled=true;
    $('#confirmPersonDeletion').onchange=event=>{submit.disabled=!event.target.checked;};
- }catch(error){if(isCurrent())toast(error.message);}
+ }catch(error){if(isCurrent())$('#modalError').textContent=personDeletionError(error);}
  finally{if(body.firstChild===contents)button.disabled=false;}
 }
 function peopleRemovalReason(id){if(data.entries.some(e=>e.personId===id))return '有排班记录';if((data.smartRoster||[]).includes(id))return '固定智能排班名单';if((data.smartExclusions||[]).some(e=>e.personId===id))return '有班次排除规则';if((data.smartRestGroups||[]).some(g=>g.personIds.includes(id)))return '有不可同时轮休规则';if((data.smartFollowGroups||[]).some(g=>g.leaderId===id||g.followerIds.includes(id)))return '有跟班规则';if(Object.values(data.smartMonths||{}).some(m=>m.roster?.includes(id)))return '有已发布智能排班';if((data.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===id)))return '有换班历史';return '';}
