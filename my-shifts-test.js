@@ -59,7 +59,7 @@ async function testNavigation(){
     document:{querySelector:element,querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){},matchMedia:()=>({get matches(){return mobile;},addEventListener(){}})},
     fetch:()=>new Promise(()=>{}),clearTimeout(){},setTimeout(){},
-    fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer',hasMyShifts:true},calendar:{id:'team'},calendars:[],people:[],shifts:[]},
+    fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer',hasMyShifts:true},calendar:{id:'team'},calendars:[],people:[],shifts:[],entries:[]},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);
   vm.runInContext('render=()=>{}',context);
@@ -101,16 +101,27 @@ async function testNavigation(){
   // The same date set backs ordinary selection and temporary range selection.
   const picker=element('#manualDatesGrid');
   picker.querySelector=()=>null;
+  const jump=element('#manualDatesMonth');
+  jump.setAttribute=()=>{};
+  jump.querySelector=()=>element('#manualDatesMonth b');
+  element('#manualRangeHint').dataset={};
   element('#manualDatesCount').focus=()=>{};
   const selectDay=date=>picker.onclick({target:{closest:()=>({dataset:{manualDate:date}})}});
   const next=()=>element('#manualDatesNext').onclick();
   const prev=()=>element('#manualDatesPrev').onclick();
   const range=()=>element('#manualDatesRange').onclick();
-  const manual=vm.runInContext("bindManualDates('2028-02-27',()=>new Map(),()=>{})",context);
+  const manual=vm.runInContext("bindManualDates('2028-02-27',()=>new Map(),()=>testManualDates.draw())",context);
+  context.testManualDates=manual;
   manual.draw();
   assert.deepEqual([...manual.picked],['2028-02-27']);
   range();
-  next();selectDay('2028-03-02');prev();selectDay('2028-02-28'); // reverse direction; includes leap day
+  assert.match(element('#manualRangeHint').textContent,/第 1 步/);
+  jump.value='2028-03';jump.onchange();
+  assert.equal(element('#manualDatesMonth b').textContent,'2028年3月');
+  selectDay('2028-03-02');
+  assert.match(element('#manualRangeHint').textContent,/第 2 步.*2028-03-02/);
+  jump.value='2028-02';jump.onchange();selectDay('2028-02-28'); // reverse direction; includes leap day
+  assert.match(element('#manualRangeHint').textContent,/已添加 4 天/);
   assert.equal(manual.selectingRange,false);
   assert.deepEqual([...manual.picked],['2028-02-27','2028-02-28','2028-02-29','2028-03-01','2028-03-02']);
   selectDay('2028-02-29');
@@ -126,6 +137,9 @@ async function testNavigation(){
   assert.match(element('#manualRangeHint').textContent,/93/);
   range();selectDay('2028-08-03');
   assert.deepEqual([...manual.picked],['2028-08-03']);
+  jump.value='2030-12';jump.onchange();
+  assert.equal(jump.value,'2030-12');
+  assert.deepEqual([...manual.picked],['2028-08-03'],'jumping changes the visible month, not the dates');
 }
 
 async function testApi(){
