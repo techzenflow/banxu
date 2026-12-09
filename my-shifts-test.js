@@ -106,7 +106,7 @@ async function testNavigation(){
   jump.querySelector=()=>element('#manualDatesMonth b');
   element('#manualRangeHint').dataset={};
   element('#manualDatesCount').focus=()=>{};
-  const selectDay=date=>picker.onclick({target:{closest:()=>({dataset:{manualDate:date}})}});
+  const selectDay=(date,shiftKey=false)=>picker.onclick({shiftKey,target:{closest:()=>({dataset:{manualDate:date}})}});
   const next=()=>element('#manualDatesNext').onclick();
   const prev=()=>element('#manualDatesPrev').onclick();
   const range=()=>element('#manualDatesRange').onclick();
@@ -140,6 +140,17 @@ async function testNavigation(){
   jump.value='2030-12';jump.onchange();
   assert.equal(jump.value,'2030-12');
   assert.deepEqual([...manual.picked],['2028-08-03'],'jumping changes the visible month, not the dates');
+  selectDay('2030-12-01',true);
+  assert.match(element('#manualRangeHint').textContent,/93/);
+  assert.deepEqual([...manual.picked],['2028-08-03']);
+  assert.equal(manual.selectingRange,false,'Shift does not enter the two-click range mode');
+  element('#manualDatesClear').onclick();
+  selectDay('2030-12-12',true);
+  selectDay('2030-12-30');
+  jump.value='2031-01';jump.onchange();selectDay('2031-01-02',true);
+  assert.deepEqual([...manual.picked],['2030-12-12','2030-12-30','2030-12-31','2031-01-01','2031-01-02']);
+  selectDay('2031-01-01');
+  assert.equal(manual.picked.has('2031-01-01'),false);
 }
 
 async function testApi(){

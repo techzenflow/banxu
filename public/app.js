@@ -952,7 +952,7 @@ function swaps({query='',kind=''}={}){
 function bindManualDates(startDate,getAssignments,onChange){
   const limit=93,picked=new Set([startDate]),original=from(startDate),picker=$('#manualDatesGrid');
   const rangeButton=$('#manualDatesRange'),rangeHint=$('#manualRangeHint'),jump=$('#manualDatesMonth');
-  let cursor=new Date(original.getFullYear(),original.getMonth(),1),rangeStart=null,rangeError='',rangeAdded='';
+  let cursor=new Date(original.getFullYear(),original.getMonth(),1),rangeStart=null,shiftAnchor=startDate,rangeError='',rangeAdded='';
   function draw(){
     const y=cursor.getFullYear(),m=cursor.getMonth(),prefix=key(cursor).slice(0,7);
     const dateCount=new Date(y,m+1,0).getDate(),offset=(cursor.getDay()+6)%7;
@@ -978,7 +978,7 @@ function bindManualDates(startDate,getAssignments,onChange){
     rangeHint.dataset.state=rangeError?'error':selecting?'selecting':rangeAdded?'added':'';
     rangeHint.textContent=rangeError||(selecting
       ?(rangeStart?`第 2 步：已选起点 ${rangeStart}。请选择结束日，可跳转年月。`:'第 1 步：请选择连续排班的起始日。')
-      :rangeAdded||(picked.size>=limit?`已达 ${limit} 天上限，可取消部分日期再选。`:'点日期选中，再点取消。'));
+      :rangeAdded||(picked.size>=limit?`已达 ${limit} 天上限，可取消部分日期再选。`:(mobileLayout?.matches?'点日期选中，再点取消。':'点日期选中，按住 Shift 点另一日期可连选。')));
   }
   jump.onclick=()=>openMonthPicker(jump);
   jump.onchange=()=>{
@@ -989,10 +989,10 @@ function bindManualDates(startDate,getAssignments,onChange){
   $('#manualDatesPrev').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()-1,1);draw();if($('#manualDatesPrev').disabled)$('#manualDatesNext').focus();};
   $('#manualDatesNext').onclick=()=>{cursor=new Date(cursor.getFullYear(),cursor.getMonth()+1,1);draw();if($('#manualDatesNext').disabled)$('#manualDatesPrev').focus();};
   rangeButton.onclick=()=>{rangeStart=rangeStart===null?'':null;rangeError=rangeAdded='';draw();};
-  $('#manualDatesClear').onclick=()=>{picked.clear();rangeStart=null;rangeError=rangeAdded='';onChange();$('#manualDatesCount').focus();};
+  $('#manualDatesClear').onclick=()=>{picked.clear();rangeStart=shiftAnchor=null;rangeError=rangeAdded='';onChange();$('#manualDatesCount').focus();};
   $('#manualDatesList').onclick=event=>{
     const day=event.target.closest('[data-remove-manual-date]')?.dataset.removeManualDate;
-    if(day){picked.delete(day);rangeError=rangeAdded='';onChange();$('#manualDatesCount').focus();}
+    if(day){picked.delete(day);if(day===shiftAnchor)shiftAnchor=[...picked].at(-1)||null;rangeError=rangeAdded='';onChange();$('#manualDatesCount').focus();}
   };
   picker.onclick=event=>{
     const button=event.target.closest('[data-manual-date]');
@@ -1000,8 +1000,8 @@ function bindManualDates(startDate,getAssignments,onChange){
     const day=button.dataset.manualDate;
     rangeError=rangeAdded='';
     if(rangeStart===''){rangeStart=day;draw();}
-    else if(rangeStart!==null){
-      const [first,last]=[rangeStart,day].sort(),next=new Set(picked),d=from(first);
+    else if(rangeStart!==null||(event.shiftKey&&shiftAnchor)){
+      const [first,last]=[rangeStart??shiftAnchor,day].sort(),next=new Set(picked),d=from(first);
       for(let date=first;date<=last&&next.size<=limit;date=key(d)){
         next.add(date);d.setDate(d.getDate()+1);
       }
@@ -1010,9 +1010,11 @@ function bindManualDates(startDate,getAssignments,onChange){
         const added=next.size-picked.size;
         for(const date of next)picked.add(date);
         rangeAdded=added?`已添加 ${added} 天（${first} 至 ${last}）。`:'这段日期已全部选中。';
+        if(rangeStart!==null)shiftAnchor=day;
         rangeStart=null;onChange();
       }
     }else{
+      shiftAnchor=day;
       if(picked.has(day))picked.delete(day);else if(picked.size<limit)picked.add(day);
       onChange();
     }
