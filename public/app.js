@@ -372,7 +372,7 @@ function mobileDayRoster(entries){
   if(names.length<2)names.push(esc(person(entry.personId).name));
  }
  const more=seen.size-names.length;
- return names.length?'<div class="mobile-day-roster" aria-hidden="true">'+names.map(name=>'<span class="mobile-day-name">'+name+'</span>').join('')+
+ return names.length?'<div class="mobile-day-roster" hidden aria-hidden="true">'+names.map(name=>'<span class="mobile-day-name">'+name+'</span>').join('')+
    (more?'<span class="mobile-day-more">+'+more+'</span>':'')+'</div>':'';
 }
 function calendarDayGroups(date,entries){
@@ -510,6 +510,8 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
  const personChanges=personSwapChanges(history,personFilter,shiftFilter);
  const swapPairs=swapPairsByDate(personFilter?history.filter(record=>[...record.before,...record.after]
    .some(slot=>slot.personId===personFilter&&(!shiftFilter||slot.shiftId===shiftFilter))):history);
+ const filterSummary=[personFilter?'人员：'+person(personFilter).name:'',shiftFilter?'班次：'+shift(shiftFilter).name:''].filter(Boolean);
+ const activeFilterMarkup=filterSummary.length?'<div class="calendar-active-filters"><strong>正在筛选</strong><div class="calendar-active-filter-labels">'+filterSummary.map(label=>'<span>'+esc(label)+'</span>').join('')+'</div><button type="button" class="text-button" id="clearCalendarFilters">清除筛选</button></div>':'';
  const first=view==='week'?from(selected):new Date(y,m,1);first.setDate(first.getDate()-(first.getDay()+6)%7);const cells=view==='week'?7:Math.ceil(((new Date(y,m,1).getDay()+6)%7+count)/7)*7;
  const visibleEntries=new Map();
  if(view!=='matrix'){
@@ -522,7 +524,7 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
  }
  let grid=['周一','周二','周三','周四','周五','周六','周日'].map(x=>`<div class="weekday">${x}</div>`).join('');
  let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=(visibleEntries.get(k)||[]).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.length+'条换班':''}"><div class="day-top"><span class="day-number">${outside?(d.getMonth()+1)+'/'+d.getDate():d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k,true)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${mobileDayRoster(all)}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
- $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-tools" id="calendarTools"><button type="button" class="calendar-tools-toggle" id="calendarToolsToggle" aria-controls="calendarToolsActions" aria-expanded="false" aria-label="更多日历操作"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18" cy="12" r="1.65"/></svg></button><div class="calendar-tools-actions" id="calendarToolsActions"><button type="button" class="secondary calendar-stats-trigger" id="calendarStats" aria-haspopup="dialog" aria-controls="calendarStatsDialog"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M7 16v-4m5 4V6m5 10V9"/></svg>排班概览</button><div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-5-5v5h5l-5-5M8.5 14l2.5 2.5 4.5-4.5"/></svg>检查实际排班</button>':''}<button class="secondary" id="printSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zm10-3h.01"/></svg>打印当前视图</button><button class="secondary" id="export"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>导出排班</button></div></div></div>`)+`<div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}" aria-label="筛选和视图${personFilter||shiftFilter?'（已启用筛选）':''}" data-filter-active="${Boolean(personFilter||shiftFilter)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4"/></svg>筛选</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(data.shifts,shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div>${!data.holidayYears?.[y]?.available?`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div>`:''}<div class="legend">${data.shifts.map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span>${holidayLegend()}<button class="text-button holiday-link" id="holidayLink">节假日详情</button></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
+ $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-tools" id="calendarTools"><button type="button" class="calendar-tools-toggle" id="calendarToolsToggle" aria-controls="calendarToolsActions" aria-expanded="false" aria-label="更多日历操作"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18" cy="12" r="1.65"/></svg></button><div class="calendar-tools-actions" id="calendarToolsActions"><button type="button" class="secondary calendar-stats-trigger" id="calendarStats" aria-haspopup="dialog" aria-controls="calendarStatsDialog"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M7 16v-4m5 4V6m5 10V9"/></svg>排班概览</button><div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-5-5v5h5l-5-5M8.5 14l2.5 2.5 4.5-4.5"/></svg>检查实际排班</button>':''}<button class="secondary" id="printSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zm10-3h.01"/></svg>打印当前视图</button><button class="secondary" id="export"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>导出排班</button></div></div></div>`)+`<div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}" aria-label="筛选和视图${personFilter||shiftFilter?'（已启用筛选）':''}" data-filter-active="${Boolean(personFilter||shiftFilter)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4"/></svg>筛选</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(data.shifts,shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div>${activeFilterMarkup}${!data.holidayYears?.[y]?.available?`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div>`:''}<div class="legend">${data.shifts.map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span>${holidayLegend()}<button class="text-button holiday-link" id="holidayLink">节假日详情</button></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
  const toolsToggle=$('#calendarToolsToggle');
  toolsToggle.onclick=()=>toolsToggle.setAttribute('aria-expanded',String(toolsToggle.getAttribute('aria-expanded')!=='true'));
  $('#calendarTools').onkeydown=e=>{
@@ -531,6 +533,8 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
    }
  };
  $('#calendarStats').onclick=()=>{closeCalendarTools(true);showCalendarStats(prefix,monthEntries,count);};
+ const clearFilters=$('#clearCalendarFilters');
+ if(filterSummary.length&&clearFilters)clearFilters.onclick=()=>{personFilter='';shiftFilter='';render();const focus=mobileLayout?.matches?'#calendarFiltersToggle':'#personFilter';$(focus)?.focus?.({preventScroll:true});};
  const filterToggle=$('#calendarFiltersToggle');
  filterToggle.onclick=()=>{
    calendarFiltersOpen=!calendarFiltersOpen;
@@ -646,7 +650,7 @@ function modal(title,body,handler,del,submitLabel='保存'){
   submit.classList.toggle('primary',submitLabel!=='确认清除');
   $('#modal').showModal();
 }
-$('#closeModal').onclick=$('#cancelModal').onclick=()=>$('#modal').close();$('#modalForm').onsubmit=async e=>{e.preventDefault();if(!modalHandler){$('#modal').close();return;}const button=e.target.querySelector('[type=submit]');button.disabled=true;try{await modalHandler(Object.fromEntries(new FormData(e.target)));$('#modal').close();render();toast('保存成功');}catch(err){$('#modalError').textContent=err.message;}finally{button.disabled=false;}};
+$('#closeModal').onclick=$('#cancelModal').onclick=()=>$('#modal').close();$('#modalForm').onsubmit=async e=>{e.preventDefault();if(!modalHandler){$('#modal').close();return;}const button=e.target.querySelector('[type=submit]');button.disabled=true;try{const saved=await modalHandler(Object.fromEntries(new FormData(e.target)));$('#modal').close();render();toast(saved?.message||'保存成功');}catch(err){$('#modalError').textContent=err.message;}finally{button.disabled=false;}};
 async function deleteModalRecord(del){if(!confirm('确定删除这条记录吗？'))return;try{await del();$('#modal').close();render();toast('已删除');}catch(err){$('#modalError').textContent=err.message;}}
 function entryDialog(entry,date=selected){
   if(!entry){newEntryDialog(date);return;}
@@ -662,6 +666,12 @@ function entryDialog(entry,date=selected){
       selected=b.date;month=from(selected);
     },async()=>{data=await api('entry',{action:'delete',id:entry.id});});
   $('#swapFromEntry').onclick=()=>{$('#modal').close();swapDialog(entry.id);};
+}
+function savedScheduleMessage(dates,records){
+  const first=dates[0],last=dates.at(-1);
+  const span=dates.length===1?first:first+' 至 '+last+'（'+dates.length+' 天）';
+  const filtered=page==='calendar'&&records.some(record=>!matches(record));
+  return {message:'已保存：'+span+(filtered?'；当前筛选可能隐藏已保存的排班':'')};
 }
 function newEntryDialog(date){
   const drafts=new Map(),additions=new Map();
@@ -719,7 +729,7 @@ function newEntryDialog(date){
       }else{
         data=await api('entry',{action:'batch-add-dates',dates,note:b.note,assignments:records});
       }
-      selected=dates.includes(date)?date:dates[0];month=from(selected);
+      return savedScheduleMessage(dates,records);
     },null,'保存排班');
   const search=$('#manualBatchSearch'),list=$('#manualBatchPeople'),shiftChoices=$('#manualShiftChoices');
   const selectVisible=$('#manualSelectVisible');
