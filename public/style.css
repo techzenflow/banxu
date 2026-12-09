@@ -601,5 +601,10 @@
 .calendar-grid:not(.week-grid) .day.outside:not(.selected){background:#f6f8fc}
 .calendar-grid:not(.week-grid) .day.outside .smart-day-group,
 .calendar-grid:not(.week-grid) .day.outside .chip:not(.smart-name-chip){background-color:color-mix(in srgb,currentColor 5%,white)!important}
-.calendar-grid:not(.week-grid) .day.outside .smart-day-group.gray{color:#536278}
+.calendar-grid:not(.week-grid) .day.outside .smart-day-group,
+.calendar-grid:not(.week-grid) .day.outside .chip{color:#516076}
+/* Use a ring and a solid date label for selection, not another tinted cell. */
+.calendar-grid:not(.week-grid) .day.selected{background:#fff;box-shadow:inset 0 0 0 2px var(--accent)}
+.calendar-grid:not(.week-grid) .day.is-today:not(.selected) .day-number{background:#e8efff;color:#294fae}
+.calendar-grid:not(.week-grid) .day.selected .day-number{background:var(--accent);color:#fff}
 .calendar-grid:not(.week-grid) .day.outside .mobile-day-dot{background:#8798ae}
