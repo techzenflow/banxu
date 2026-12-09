@@ -210,7 +210,7 @@
 .startup p{margin:0 0 12px}
 .startup a{display:inline-block;color:var(--accent);padding:8px 0}
 .startup .app-version{display:block;margin-top:10px}
-.calendar-filter-toggle,.mobile-day-dot{display:none}
+.calendar-filter-toggle,.mobile-day-roster{display:none}
 
 .sidebar-action-icon{display:inline-grid;place-items:center;width:18px;height:18px;flex:none;font-size:17px;line-height:1}
 .logout-icon{position:relative}
@@ -418,10 +418,10 @@
   .calendar-page .calendar-grid .day{
     min-height:44px;
     display:grid;
-    grid-template-rows:26px 5px;
-    align-content:center;
+    grid-template-rows:26px auto;
+    align-content:start;
     justify-items:center;
-    padding:3px 0;
+    padding:4px 2px;
     border:0;
     border-radius:8px;
   }
@@ -430,7 +430,10 @@
   .calendar-page .calendar-grid .day.is-today:not(.selected) .day-number{background:#e8efff;color:#294fae}
   .calendar-page .calendar-grid .day-top{display:grid;place-items:center;margin:0}
   .calendar-page .day-top>:not(.day-number),.calendar-day-content{display:none}
-  .mobile-day-dot{display:block;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .mobile-day-roster{display:grid;gap:1px;justify-self:stretch;min-width:0;text-align:center;color:#3155a4;font-size:11px;line-height:13px}
+  .mobile-day-name,.mobile-day-more{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mobile-day-more{color:#586980;font-weight:700}
+  .calendar-grid:not(.week-grid) .day.outside .mobile-day-roster{color:#536278}
   .calendar-page .detail-title{margin-bottom:10px;padding-bottom:10px}
   .calendar-page .detail-title .eyebrow{display:none}
 }
@@ -607,4 +610,3 @@
 .calendar-grid:not(.week-grid) .day.selected{background:#fff;box-shadow:inset 0 0 0 2px var(--accent)}
 .calendar-grid:not(.week-grid) .day.is-today:not(.selected) .day-number{background:#e8efff;color:#294fae}
 .calendar-grid:not(.week-grid) .day.selected .day-number{background:var(--accent);color:#fff}
-.calendar-grid:not(.week-grid) .day.outside .mobile-day-dot{background:#8798ae}

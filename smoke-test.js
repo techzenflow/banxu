@@ -336,12 +336,23 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     })()`,context);
     assert.match(monthBoundary.januaryFromDecember, /class="day-number">1\/1</);
     assert.match(monthBoundary.januaryFromDecember, /data-entry="jan-boundary"/);
-    assert.match(monthBoundary.januaryFromDecember, /mobile-day-dot/);
+    assert.match(monthBoundary.januaryFromDecember, /mobile-day-roster/);
     assert.match(monthBoundary.januaryInJanuary, /data-entry="jan-boundary"/);
     assert.match(monthBoundary.decemberFromJanuary, /class="day-number">12\/31</);
     assert.match(monthBoundary.decemberFromJanuary, /data-entry="dec-boundary"/);
     assert.match(monthBoundary.printed, /print-outside"><div class="print-day-title">1\/1(?:(?!<\/td>).)*<div class="print-shift /);
-    assert.doesNotMatch(monthBoundary.filtered, /data-entry="jan-boundary"|mobile-day-dot/);
+    assert.doesNotMatch(monthBoundary.filtered, /data-entry="jan-boundary"|mobile-day-roster/);
+    const mobileRoster=vm.runInContext(`(()=>{
+      const [a,b,c]=data.people;
+      const slots=[a,a,b,c].map(p=>({personId:p.id}));
+      return {many:mobileDayRoster(slots),few:mobileDayRoster(slots.slice(0,3)),none:mobileDayRoster([]),first:a.name,second:b.name,third:c.name};
+    })()`,context);
+    assert.equal((mobileRoster.many.match(/class="mobile-day-name"/g)||[]).length,2);
+    assert.ok(mobileRoster.many.includes(mobileRoster.first)&&mobileRoster.many.includes(mobileRoster.second));
+    assert.ok(!mobileRoster.many.includes(mobileRoster.third));
+    assert.ok(mobileRoster.many.includes('class="mobile-day-more">+1</span>'));
+    assert.doesNotMatch(mobileRoster.few,/mobile-day-more/);
+    assert.equal(mobileRoster.none,'');
     const orderedUI=vm.runInContext(`(()=>{data=smartFixture;page='calendar';selected='2032-04-10';month=from(selected);view='month';calendar();$('#calendarMonth').onchange({target:{value:'2028-09'}});const jumped=selected,calendarHTML=$('#content').innerHTML;people();const peopleHTML=$('#content').innerHTML;const stats=statsInPeopleOrder(data.people.slice().reverse().map(p=>({personId:p.id})));return {jumped,calendarHTML,peopleHTML,ordered:stats.map(s=>s.personId).join(','),expected:data.people.map(p=>p.id).join(',')};})()`,context);assert.equal(orderedUI.jumped,'2028-09-01');assert.match(orderedUI.calendarHTML,/<input type="month" id="calendarMonth"[^>]*value="2028-09"/);assert.match(orderedUI.peopleHTML,/data-move-person/);assert.match(orderedUI.peopleHTML,/data-drag-sort/);assert.equal(orderedUI.ordered,orderedUI.expected);
     context.Event=function(type,options){this.type=type;this.bubbles=!!options?.bubbles;};const pickerUI=vm.runInContext(`(()=>{data=smartFixture;page='calendar';selected='2032-04-10';month=from(selected);view='month';calendar();const input=$('#calendarMonth');input.value='2032-04';input.dispatchEvent=e=>input.onchange({target:input});input.onclick();const opened=$('#monthPickerDialog').open,initial=$('#monthPickerYear').value,grid=$('#monthPickerGrid').innerHTML;$('#monthPickerPrevYear').onclick();const previous=$('#monthPickerYear').value;$('#monthPickerYear').onchange({target:{value:'2040'}});$('#monthPickerGrid').onclick({target:{closest:()=>({dataset:{pickerMonth:'2040-09'}})}});const applied=selected,closed=!$('#monthPickerDialog').open;$('#calendarMonth').value='2040-09';$('#calendarMonthPicker').onclick();$('#monthPickerCancel').onclick();$('#monthPickerDialog').onclose();return {opened,initial,grid,previous,applied,closed,cancelled:selected};})()`,context);assert.equal(pickerUI.opened,true);assert.equal(pickerUI.initial,'2032');assert.equal((pickerUI.grid.match(/data-picker-month=/g)||[]).length,12);assert.match(pickerUI.grid,/data-picker-month="2032-04" aria-pressed="true"/);assert.equal(pickerUI.previous,'2031');assert.equal(pickerUI.applied,'2040-09-01');assert.equal(pickerUI.closed,true);assert.equal(pickerUI.cancelled,'2040-09-01');
     const exclusionMonth='2034-09',unrestricted=(await request('smart/preview',{month:exclusionMonth,roster})).body;const chooseEntry=(date,role)=>unrestricted.entries.find(e=>e.date===date&&e.role===role),ruleSpecs=[{...chooseEntry('2034-09-11','night'),roles:['night']},{...chooseEntry('2034-09-15','white'),roles:['white','night']},{...chooseEntry('2034-09-19','rest'),roles:['rest']},{...chooseEntry('2034-09-23','white'),roles:['white','rest']}],savedRules=[];
