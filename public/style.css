@@ -120,9 +120,14 @@
 .swap-picker h3{margin:0 0 9px;font-size:14px}
 .swap-picker-filters{display:flex;gap:10px;flex-wrap:wrap}
 .swap-picker-filters>label{flex:1 1 150px}
-#swapDateFilter{display:flex;align-items:center;gap:6px;flex:1 1 auto}
-#swapDateFilter.hidden,#swapMore.hidden{display:none}
-#swapDateFilter button{white-space:nowrap}
+#swapDateCalendar[hidden],#swapChoices[hidden],#swapMore.hidden{display:none}
+.swap-date-calendar{background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px}
+.swap-date-calendar .muted-text{margin:7px 0 0;font-size:12px}
+.swap-date-day{min-height:34px;display:flex;justify-content:center;align-items:center;gap:4px;border:1px solid var(--border)}
+.swap-date-day:disabled{border-color:transparent;opacity:.45;cursor:default;background:transparent}
+.swap-date-day small{font-size:10px;line-height:1;background:#eaf0ff;color:#3158ac;border-radius:8px;padding:2px 4px}
+.swap-date-day[aria-pressed=true] small{background:#fff;color:#3158ac}
+@media(max-width:480px){.swap-date-day{gap:1px;padding:2px}.swap-date-day small{padding:2px}}
 .swap-choice:hover{background:#f3f6ff}
 .swap-choice[aria-pressed=true]{background:#e8efff;color:#254eb6;box-shadow:inset 3px 0 var(--accent)}
 .swap-choice:focus-visible{outline-offset:-3px}
@@ -478,12 +483,12 @@
 .my-shift-current{background:#edf4ff;border-radius:8px}
 .my-shift-source{margin:10px 0 0;overflow-wrap:anywhere}
 /* Manual schedule: keep mode, selection and summary distinct. */
-#modal:has(.manual-batch){width:min(720px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden}
-#modal:has(.manual-batch) #modalForm{display:flex;flex-direction:column;max-height:calc(100dvh - 26px)}
-#modal:has(.manual-batch) .modal-head,#modal:has(.manual-batch) .modal-actions{flex:none}
-#modal:has(.manual-batch) #modalBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px}
-#modal:has(.manual-batch) #modalError:empty{display:none}
-#modal:has(.manual-batch) .modal-actions{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+#modal:has(.manual-batch,.swap-picker){width:min(720px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden}
+#modal:has(.manual-batch,.swap-picker) #modalForm{display:flex;flex-direction:column;max-height:calc(100dvh - 26px)}
+#modal:has(.manual-batch,.swap-picker) .modal-head,#modal:has(.manual-batch,.swap-picker) .modal-actions{flex:none}
+#modal:has(.manual-batch,.swap-picker) #modalBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px}
+#modal:has(.manual-batch,.swap-picker) #modalError:empty{display:none}
+#modal:has(.manual-batch,.swap-picker) .modal-actions{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .manual-entry-note textarea{min-height:54px}
 .manual-batch{display:grid;gap:12px}
 .manual-entry-note{margin:0}
