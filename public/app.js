@@ -363,23 +363,26 @@ function calendarChip(e,compact=false){
   const hint=[label,change?'点击查看换班详情':e.note?'点击查看备注':''].filter(Boolean).join(' · ');
   return `<button class="chip ${s.color}${compact?' smart-name-chip':''}" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} title="${esc(hint)}"><span class="chip-name">${esc(compact?p.name:label)}</span>${change?swapMark():''}</button>`;
 }
-function mobileDayRoster(entries){
- const names=[];
- const seen=new Set();
- for(const entry of entries){
-  if(seen.has(entry.personId))continue;
-  seen.add(entry.personId);
-  if(names.length<2)names.push(esc(person(entry.personId).name));
- }
- const more=seen.size-names.length;
+const mobileRosterLimits=[1,2,3,4,5];
+const mobileRosterLimitOptions=mobileRosterLimits.map(n=>({id:String(n),name:n===2?'2 人（默认）':n+' 人'}));
+const desktopRosterOptions=[{id:'all',name:'全部（默认）'},...Array.from({length:30},(_,i)=>({id:String(i+1),name:(i+1)+' 人'}))];
+const mobileRosterLimit=account=>mobileRosterLimits.includes(account?.mobileRosterLimit)?account.mobileRosterLimit:2;
+function visibleRosterPeople(entries,limit){
+  const distinct=[...new Set(entries.map(entry=>entry.personId))];
+  return {shown:new Set(distinct.slice(0,limit)),more:Math.max(0,distinct.length-limit)};
+}
+function mobileDayRoster(entries,limit=2){
+ const {shown,more}=visibleRosterPeople(entries,limit);
+ const names=[...shown].map(id=>esc(person(id).name));
  return names.length?'<div class="mobile-day-roster" hidden aria-hidden="true">'+names.map(name=>'<span class="mobile-day-name">'+name+'</span>').join('')+
    (more?'<span class="mobile-day-more">+'+more+'</span>':'')+'</div>':'';
 }
-function calendarDayGroups(date,entries){
+function calendarDayGroups(date,entries,limit=null){
  const meta=data.smartMonths?.[date.slice(0,7)],shiftIds=meta?.roleShiftIds||{},isWeekend=[0,6].includes(from(date).getDay()),groups=new Map();
  for(const entry of entries){if(!groups.has(entry.shiftId))groups.set(entry.shiftId,[]);groups.get(entry.shiftId).push(entry);}
+ const cap=limit!==null?visibleRosterPeople(entries,limit):null;
  const roleNames={'白班':'white','夜班':'night','休息':'rest','正常班':'work','周末值班':'duty'};
- return [...groups].sort(([a],[b])=>byShiftOrder({shiftId:a},{shiftId:b})).map(([id,group])=>{const s=shift(id),roles=Object.keys(shiftIds).filter(r=>shiftIds[r]===id);const role=roles.length>1&&roles.includes('work')&&roles.includes('duty')?(isWeekend?'duty':'work'):roles[0]||roleNames[s.name]||'';return `<div class="smart-day-group${role?' role-'+esc(role):''} ${esc(s.color||'gray')}"><div class="smart-day-head"><b>${esc(s.name)}</b><span>${group.length}人</span></div><div class="smart-day-names">${group.map(e=>calendarChip(e,true)).join('')}</div></div>`;}).join('');
+ return [...groups].sort(([a],[b])=>byShiftOrder({shiftId:a},{shiftId:b})).map(([id,group])=>{const visible=cap?group.filter(entry=>cap.shown.has(entry.personId)):group;if(!visible.length)return '';const s=shift(id),roles=Object.keys(shiftIds).filter(r=>shiftIds[r]===id);const role=roles.length>1&&roles.includes('work')&&roles.includes('duty')?(isWeekend?'duty':'work'):roles[0]||roleNames[s.name]||'';return `<div class="smart-day-group${role?' role-'+esc(role):''} ${esc(s.color||'gray')}"><div class="smart-day-head"><b>${esc(s.name)}</b><span>${group.length}人</span></div><div class="smart-day-names">${visible.map(e=>calendarChip(e,true)).join('')}</div></div>`;}).join('')+(cap?.more?'<div class="desktop-day-more" title="点击日期查看完整排班">+'+cap.more+' 人</div>':'');
 }
 function swapTimeline(history){
   if(history.length<2)return '';
@@ -523,7 +526,8 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
    }
  }
  let grid=['周一','周二','周三','周四','周五','周六','周日'].map(x=>`<div class="weekday">${x}</div>`).join('');
- let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=(visibleEntries.get(k)||[]).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.length+'条换班':''}"><div class="day-top"><span class="day-number">${outside?(d.getMonth()+1)+'/'+d.getDate():d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k,true)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${mobileDayRoster(all)}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
+ const rosterLimit=mobileRosterLimit(data.account),desktopLimit=data.account.desktopRosterLimit??null;
+ let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=(visibleEntries.get(k)||[]).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all,desktopLimit),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.length+'条换班':''}"><div class="day-top"><span class="day-number">${outside?(d.getMonth()+1)+'/'+d.getDate():d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k,true)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${mobileDayRoster(all,rosterLimit)}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
  $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-tools" id="calendarTools"><button type="button" class="calendar-tools-toggle" id="calendarToolsToggle" aria-controls="calendarToolsActions" aria-expanded="false" aria-label="更多日历操作"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18" cy="12" r="1.65"/></svg></button><div class="calendar-tools-actions" id="calendarToolsActions"><button type="button" class="secondary calendar-stats-trigger" id="calendarStats" aria-haspopup="dialog" aria-controls="calendarStatsDialog"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M7 16v-4m5 4V6m5 10V9"/></svg>排班概览</button><div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-5-5v5h5l-5-5M8.5 14l2.5 2.5 4.5-4.5"/></svg>检查实际排班</button>':''}<button class="secondary" id="printSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zm10-3h.01"/></svg>打印当前视图</button><button class="secondary" id="export"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>导出排班</button></div></div></div>`)+`<div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}" aria-label="筛选和视图${personFilter||shiftFilter?'（已启用筛选）':''}" data-filter-active="${Boolean(personFilter||shiftFilter)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4"/></svg>筛选</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(data.shifts,shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div>${activeFilterMarkup}${!data.holidayYears?.[y]?.available?`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div>`:''}<div class="legend">${data.shifts.map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span>${holidayLegend()}<button class="text-button holiday-link" id="holidayLink">节假日详情</button></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
  const toolsToggle=$('#calendarToolsToggle');
  toolsToggle.onclick=()=>toolsToggle.setAttribute('aria-expanded',String(toolsToggle.getAttribute('aria-expanded')!=='true'));
@@ -1579,7 +1583,7 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
 }
 function settings(){
   const editable=canEditCalendar(),admin=isAdmin(),account=data.account;
-  const calendarName=data.calendar?.name||'团队共享日历';
+  const calendarName=data.calendar?.name||'团队共享日历',rosterSupported=Object.hasOwn(account,'mobileRosterLimit')&&Object.hasOwn(account,'desktopRosterLimit');
   $('#content').innerHTML=`<div class="page-heading"><h1>通用</h1></div>
     <div class="settings-layout">
       <section class="settings-panel" aria-labelledby="settingsAccountTitle">
@@ -1618,6 +1622,15 @@ function settings(){
           <select id="defaultCalendarView">${options(calendarViews,defaultCalendarView(account))}</select>
         </div>
         <p>下次登录或打开新标签页时使用。</p>
+        <div class="settings-display">
+          <label for="mobileRosterLimit">手机日历每格最多显示</label>
+          <select id="mobileRosterLimit" aria-describedby="mobileRosterLimitHint" ${rosterSupported?'':'disabled'}>${options(mobileRosterLimitOptions,String(mobileRosterLimit(account)))}</select>
+        </div>
+        <div class="settings-display">
+          <label for="desktopRosterLimit">电脑日历每格最多显示</label>
+          <select id="desktopRosterLimit" aria-describedby="mobileRosterLimitHint" ${rosterSupported?'':'disabled'}>${options(desktopRosterOptions,String(account.desktopRosterLimit??'all'))}</select>
+        </div>
+        <p id="mobileRosterLimitHint">${rosterSupported?'仅影响本账号的日历格子，超出人数用「+N」表示。点击日期可查看完整名单。':'当前服务版本还不支持保存此设置，请升级服务后再试。'}</p>
       </section>
     </div>`;
   $('#password').onclick=()=>modal('修改密码',`<label>当前密码<input type="password" name="old" required autocomplete="current-password"></label><label>新密码<input type="password" name="password" minlength="8" required autocomplete="new-password"></label><label>确认新密码<input type="password" name="confirm" minlength="8" required autocomplete="new-password"></label>`,async b=>{
@@ -1630,6 +1643,23 @@ function settings(){
   if(editable){
     $('#clearCalendarData').onclick=()=>clearCalendarDialog();
     $('#clearRecovery').onclick=()=>clearRecoveryDialog();
+  }
+  for(const key of ['mobileRosterLimit','desktopRosterLimit']){
+    const control=$('#'+key);
+    control.onchange=async()=>{
+      const previous=key==='mobileRosterLimit'?mobileRosterLimit(account):account.desktopRosterLimit;
+      const value=control.value==='all'?null:Number(control.value);
+      control.disabled=true;
+      try{
+        const result=await api('preferences',{[key]:value},'team');
+        if(data?.account.id!==account.id)return;
+        data.account[key]=result[key];
+        toast('日历显示人数已保存');
+      }catch(error){
+        control.value=String(previous??'all');
+        if(data?.account.id===account.id)toast(error.message);
+      }finally{control.disabled=!rosterSupported;}
+    };
   }
   const preference=$('#defaultCalendarView');
   preference.onchange=async()=>{

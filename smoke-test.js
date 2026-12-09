@@ -354,6 +354,18 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.ok(mobileRoster.many.includes('class="mobile-day-more">+1</span>'));
     assert.doesNotMatch(mobileRoster.few,/mobile-day-more/);
     assert.equal(mobileRoster.none,'');
+    const rosterLimits=vm.runInContext(`(()=>{
+      const slots=data.people.slice(0,3).map((p,i)=>({id:'capped-'+i,date:'2026-12-01',personId:p.id,shiftId:data.shifts[0].id}));
+      return {one:mobileDayRoster(slots,mobileRosterLimit({mobileRosterLimit:1})),five:mobileDayRoster(slots,5),bad:mobileRosterLimit({mobileRosterLimit:9}),missing:mobileRosterLimit({}),desk:calendarDayGroups('2026-12-01',slots,1),full:calendarDayGroups('2026-12-01',slots)};
+    })()`,context);
+    assert.match(rosterLimits.desk,/desktop-day-more/);
+    assert.doesNotMatch(rosterLimits.desk,/capped-1|capped-2/);
+    assert.match(rosterLimits.full,/capped-2/);
+    assert.match(rosterLimits.one,/class="mobile-day-more">\+2</);
+    assert.equal((rosterLimits.five.match(/class="mobile-day-name"/g)||[]).length,3);
+    assert.doesNotMatch(rosterLimits.five,/mobile-day-more/);
+    assert.equal(rosterLimits.bad,2);
+    assert.equal(rosterLimits.missing,2);
     const kept=vm.runInContext(`(()=>{
       page='calendar';selected='2026-12-09';month=from(selected);view='month';
       const [a,b]=data.people;const [s,t]=data.shifts;
