@@ -68,3 +68,7 @@ Windows 直接运行时，非生产模式下首次创建数据库会填入示例
 ## 版本
 
 登录页、工作台页脚和 `/healthz` 可查看运行中的版本。发布记录见[更新日志](docs/changelog/CHANGELOG.md)。
+
+### Alpine 试用镜像
+
+班序 v1.21.46 的 Alpine 镜像为 `techzenflow/banxu:alpine-latest`，支持 AMD64 和 ARM64。可在备份后修改 Compose 的 `image` 试用，数据挂载仍为 `/app/data`；退回时使用 `techzenflow/banxu:v1.21.46`。正式 `latest` 不受影响。
