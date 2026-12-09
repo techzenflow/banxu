@@ -596,3 +596,10 @@
 .month-picker-field input[type=month]::-webkit-datetime-edit{opacity:0}
 .month-picker-value{position:absolute;left:12px;right:36px;color:#1c2939;white-space:nowrap;font-weight:650;pointer-events:none}
 .month-picker-field:focus-within input[type=month]{border-color:#7091f0}
+
+/* Adjacent dates remain readable without competing with the selected month. */
+.calendar-grid:not(.week-grid) .day.outside:not(.selected){background:#f6f8fc}
+.calendar-grid:not(.week-grid) .day.outside .smart-day-group,
+.calendar-grid:not(.week-grid) .day.outside .chip:not(.smart-name-chip){background-color:color-mix(in srgb,currentColor 5%,white)!important}
+.calendar-grid:not(.week-grid) .day.outside .smart-day-group.gray{color:#536278}
+.calendar-grid:not(.week-grid) .day.outside .mobile-day-dot{background:#8798ae}
