@@ -197,6 +197,18 @@ async function testApi(){
     const beforeNightConflict=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
     assert.match((await addDates(['2090-02-07','2090-02-09'],409)).value.error,/2090-02-09.*跨夜/);
     assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeNightConflict);
+    const secondShift=(await req('data',viewer,undefined,privateCalendar)).value.shifts[1].id;
+    const assignments=[{personId:p.b.id,shiftId:secondShift},{personId:p.a.id,shiftId:multiDates.shiftId}];
+    const picked={action:'batch-add-dates',assignments,dates:['2090-04-03','2090-03-30'],note:'多人自选'};
+    await req('entry',viewer,{...picked,assignments:[]},privateCalendar,400);
+    await req('entry',viewer,{...picked,assignments:[assignments[0],assignments[0]]},privateCalendar,400);
+    const grouped=(await req('entry',viewer,picked,privateCalendar)).value.entries.filter(e=>e.note==='多人自选');
+    assert.equal(grouped.length,4);
+    assert.deepEqual(grouped.map(e=>e.date).sort(),['2090-03-30','2090-03-30','2090-04-03','2090-04-03']);
+    for(const a of assignments)assert.equal(grouped.filter(e=>e.personId===a.personId&&e.shiftId===a.shiftId).length,2);
+    const beforeGroupConflict=fs.readFileSync(path.join(dir,'schedule.json'),'utf8');
+    await req('entry',viewer,{...picked,dates:['2090-02-10','2090-02-02']},privateCalendar,409);
+    assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeGroupConflict);
     const testDates=(await req('data',viewer,undefined,privateCalendar)).value.entries.filter(e=>e.date.startsWith('2090-'));
     for(const e of testDates)await req('entry',viewer,{action:'delete',id:e.id},privateCalendar);
     await bind(admin,v.id,p.a.id,null,privateCalendar,404);

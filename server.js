@@ -534,7 +534,7 @@ const server=http.createServer(async(req,res)=>{
         const batch=b.action==='batch-add'||pickedDates||replaceDay;
         const people=new Map(work.people.map(person=>[person.id,person]));
         const shifts=new Set(work.shifts.map(shift=>shift.id));
-        const assignments=pickedDates?[b]:batch?b.assignments:[b];
+        const assignments=batch?(pickedDates&&b.assignments===undefined?[b]:b.assignments):[b];
         if((!pickedDates&&!validDate(b.date))||!Array.isArray(assignments)||(!replaceDay&&!assignments.length)||
           assignments.length>people.size||assignments.some(item=>!item||!people.has(item.personId)||!shifts.has(item.shiftId))){
           return json(res,400,{error:'请选择有效日期、人员和班次'});
