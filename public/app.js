@@ -656,7 +656,7 @@ function newEntryDialog(date){
   let activeDraft,datesPicker;
   let currentShift=data.shifts[0]?.id;
   modal('新建排班',`<div class="manual-batch">
-    <details class="manual-date-picker" id="manualDatesPicker">
+    <details class="manual-date-picker" id="manualDatesPicker" open>
       <summary class="manual-date-summary"><b>排班日期</b><span id="manualDateSelection"></span></summary>
       <div class="manual-date-panel" role="group" aria-label="选择排班日期">
         <div class="manual-date-nav">
