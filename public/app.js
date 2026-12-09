@@ -810,27 +810,89 @@ function newEntryDialog(date){
 }
 const sortedEntries=()=>data.entries.slice().sort((a,b)=>a.date.localeCompare(b.date)||person(a.personId).name.localeCompare(person(b.personId).name,'zh-CN'));
 const slotLabel=e=>`${e.date} · ${person(e.personId).name} · ${shift(e.shiftId).name}`;
+function swapCalendarHtml(prefix,label){
+  return `<section id="${prefix}Calendar" class="swap-date-calendar" aria-label="${label}">
+    <div class="manual-date-nav">
+      <button type="button" id="${prefix}Prev" class="icon" aria-label="上个月">‹</button>
+      <button type="button" id="${prefix}Month" class="manual-date-jump" aria-haspopup="dialog"><b></b><span>跳转年月 ▾</span></button>
+      <button type="button" id="${prefix}Next" class="icon" aria-label="下个月">›</button>
+    </div>
+    <div id="${prefix}Grid" class="manual-date-grid"></div>
+    <p id="${prefix}Status" class="muted-text" aria-live="polite"></p>
+  </section>`;
+}
+function bindSwapCalendar(prefix,onMonth,onDate){
+  const grid=$('#'+prefix+'Grid'),jump=$('#'+prefix+'Month');
+  const monthButtons=[$('#'+prefix+'Prev'),$('#'+prefix+'Next')];
+  jump.onclick=()=>openMonthPicker(jump);
+  jump.onchange=()=>onMonth(jump.value);
+  monthButtons.forEach((button,i)=>button.onclick=()=>{
+    const cursor=from(jump.value+'-01');
+    cursor.setMonth(cursor.getMonth()+(i?1:-1));
+    onMonth(key(cursor).slice(0,7));
+    if(button.disabled)monthButtons[1-i].focus();
+  });
+  grid.onclick=event=>{
+    const button=event.target.closest('[data-swap-date]');
+    if(!button||button.disabled)return;
+    const day=button.dataset.swapDate;
+    onDate(day);
+    grid.querySelector('[data-swap-date="'+day+'"]')?.focus({preventScroll:true});
+  };
+  return (month,day,byDate)=>{
+    const cursor=from(month+'-01'),y=cursor.getFullYear(),m=cursor.getMonth();
+    const firstDay=(cursor.getDay()+6)%7,last=new Date(y,m+1,0).getDate();
+    jump.value=month;
+    jump.querySelector('b').textContent=monthLabel(month);
+    jump.setAttribute('aria-label','跳转年月，当前 '+monthLabel(month));
+    monthButtons[0].disabled=month<='2000-01';
+    monthButtons[1].disabled=month>='2099-12';
+    const weekdays='一二三四五六日'.split('').map(d=>`<span class="manual-weekday" aria-label="星期${d}">${d}</span>`).join('');
+    grid.innerHTML=weekdays+'<span aria-hidden="true"></span>'.repeat(firstDay)+Array.from({length:last},(_,i)=>{
+      const date=month+'-'+String(i+1).padStart(2,'0'),count=byDate.get(date)?.length||0;
+      return `<button type="button" class="manual-date swap-date-day" data-swap-date="${date}" aria-label="${date}，${count} 个可选班次" aria-pressed="${date===day}" ${count?'':'disabled'}><span>${i+1}</span>${count?'<small>'+count+'</small>':''}</button>`;
+    }).join('');
+    $('#'+prefix+'Status').textContent=day?`${day} · ${byDate.get(day)?.length||0} 个可选班次`:
+      (byDate.size?'点一个日期，再选择当天的班次。':'本月没有匹配的班次，可以换个月或调整搜索。');
+  };
+}
+function swapEntriesByDay(entries){
+  const byDate=new Map();
+  for(const entry of entries){
+    if(!byDate.has(entry.date))byDate.set(entry.date,[]);
+    byDate.get(entry.date).push(entry);
+  }
+  return byDate;
+}
+function swapEntryChoice({id,name,department,entry},selected){
+  const info=entry?shift(entry.shiftId):null;
+  return `<button type="button" class="swap-choice" data-swap-choice="${esc(id)}" aria-pressed="${id===selected}">
+    <span><b>${esc(name)}</b>${department?'<small>'+esc(department)+'</small>':''}</span>
+    ${info?'<span class="swap-choice-slot"><b>'+esc(info.name)+'</b><small>'+esc(time(info))+'</small></span>':''}
+  </button>`;
+}
+const swapEntryRow=entry=>({...person(entry.personId),id:entry.id,entry});
 function swapDialog(sourceId=''){
   if(!data.entries.length){toast('暂无排班，请先创建排班');return;}
   const entries=sortedEntries(),byId=new Map(entries.map(entry=>[entry.id,entry]));
   const first=byId.get(sourceId)||entries.find(entry=>entry.date===selected)||entries.find(entry=>entry.date>=today)||entries[0];
-  let targetId='',visibleLimit=24,targetMonth='',targetDate='',byDate=new Map();
+  let targetId='',visibleLimit=24,targetMonth='',targetDate='',sourceMonth=first.date.slice(0,7),sourceDate=first.date;
   modal('管理员换班',`<label>换班方式<select name="type" id="swapType"><option value="exchange">互换班次（两名人员交换各自排班）</option><option value="cover">替班（另一名人员接替原排班）</option></select></label>
-    <label>发起方（原排班）<select name="sourceId" id="swapSource" required>${options(entries.map(entry=>({id:entry.id,name:slotLabel(entry)})),first.id)}</select></label>
+    <input type="hidden" name="sourceId" id="swapSource" value="${esc(first.id)}">
+    <details class="swap-picker swap-source-picker" id="swapSourcePicker">
+      <summary class="manual-date-summary"><b>发起方（原排班）</b><span id="swapSourceLabel">${esc(slotLabel(first))}</span></summary>
+      <div class="swap-source-panel">
+        <div class="swap-picker-filters"><label>搜索原排班<input id="swapSourceSearch" placeholder="姓名、部门或班次"></label></div>
+        ${swapCalendarHtml('swapSourceDate','按日期选择原排班')}
+        <div class="swap-picker-results" id="swapSourceChoices" role="group" aria-label="当天原排班"></div>
+      </div>
+    </details>
     <section class="swap-picker" aria-labelledby="swapTargetTitle">
       <h3 id="swapTargetTitle">对方排班</h3>
       <div class="swap-picker-filters">
         <label>搜索人员或班次<input id="swapTargetSearch" placeholder="姓名、部门或班次"></label>
       </div>
-      <section id="swapDateCalendar" class="swap-date-calendar" aria-label="按日期选择对方班次">
-        <div class="manual-date-nav">
-          <button type="button" id="swapDatePrev" class="icon" aria-label="上个月">‹</button>
-          <button type="button" id="swapDateMonth" class="manual-date-jump" aria-haspopup="dialog"><b></b><span>跳转年月 ▾</span></button>
-          <button type="button" id="swapDateNext" class="icon" aria-label="下个月">›</button>
-        </div>
-        <div id="swapDateGrid" class="manual-date-grid"></div>
-        <p id="swapDateStatus" class="muted-text" aria-live="polite"></p>
-      </section>
+      ${swapCalendarHtml('swapDate','按日期选择对方班次')}
       <div class="swap-picker-results" id="swapChoices" role="group" aria-labelledby="swapTargetTitle"></div>
       <button type="button" class="text-button hidden" id="swapMore">显示更多</button>
     </section>
@@ -845,11 +907,46 @@ function swapDialog(sourceId=''){
       if(!confirm('确认执行换班？此操作将立即更新排班日历并保存历史记录。'))throw Error('已取消，尚未更新排班');
       data=await api('swap',payload);selected=source.date;month=from(selected);
     });
-  const sourceSelect=$('#swapSource'),typeSelect=$('#swapType'),keyword=$('#swapTargetSearch');
-  const choices=$('#swapChoices'),more=$('#swapMore'),grid=$('#swapDateGrid'),jump=$('#swapDateMonth');
-  const monthButtons=[$('#swapDatePrev'),$('#swapDateNext')];
+  const sourceInput=$('#swapSource'),typeSelect=$('#swapType'),keyword=$('#swapTargetSearch');
+  const choices=$('#swapChoices'),more=$('#swapMore');
+  const sourcePicker=$('#swapSourcePicker'),sourceSearch=$('#swapSourceSearch'),sourceChoices=$('#swapSourceChoices');
+  const drawTarget=bindSwapCalendar('swapDate',value=>{
+    if(!validMonth(value)||value===targetMonth)return;
+    targetMonth=value;targetId=targetDate='';visibleLimit=24;renderChoices();
+  },day=>{
+    if(day!==targetDate){targetId='';targetDate=day;visibleLimit=24;renderChoices();}
+  });
+  const drawSource=bindSwapCalendar('swapSourceDate',value=>{
+    if(!validMonth(value)||value===sourceMonth)return;
+    sourceMonth=value;sourceDate='';renderSource();
+  },day=>{sourceDate=day;renderSource();});
+  function renderSource(){
+    const query=sourceSearch.value.trim().toLowerCase();
+    const byDate=swapEntriesByDay(entries.filter(e=>e.date.startsWith(sourceMonth+'-')&&
+      [person(e.personId).name,person(e.personId).department,shift(e.shiftId).name].join(' ').toLowerCase().includes(query)));
+    drawSource(sourceMonth,sourceDate,byDate);
+    const slots=byDate.get(sourceDate)||[];
+    sourceChoices.hidden=!sourceDate;
+    sourceChoices.innerHTML=slots.map(entry=>swapEntryChoice(swapEntryRow(entry),sourceInput.value)).join('')||
+      '<div class="empty">当天没有匹配的班次</div>';
+    sourceChoices.scrollTop=0;
+  }
+  sourcePicker.ontoggle=()=>{if(sourcePicker.open)renderSource();};
+  sourceSearch.oninput=renderSource;
+  sourceChoices.onclick=event=>{
+    const item=event.target.closest('[data-swap-choice]');
+    const source=item&&byId.get(item.dataset.swapChoice);
+    if(!source)return;
+    if(source.id!==sourceInput.value){
+      sourceInput.value=source.id;
+      $('#swapSourceLabel').textContent=slotLabel(source);
+      resetFilters();
+    }
+    sourcePicker.open=false;
+    sourcePicker.querySelector('summary').focus({preventScroll:true});
+  };
   function preview(){
-    const src=byId.get(sourceSelect.value),exchange=typeSelect.value==='exchange',target=byId.get(targetId);
+    const src=byId.get(sourceInput.value),exchange=typeSelect.value==='exchange',target=byId.get(targetId);
     const chosen=exchange?target?.personId:targetId;
     if(!chosen){
       $('#swapPreview').innerHTML='<div class="empty">选择换班对象后查看调整结果</div>';
@@ -859,52 +956,28 @@ function swapDialog(sourceId=''){
     $('#swapPreview').innerHTML=`<div class="swap-preview-title">调整预览 · 发起方：${esc(person(src.personId).name)}</div>${line(src,chosen)}${exchange?line(target,src.personId):''}`;
   }
   function candidates(){
-    const source=byId.get(sourceSelect.value),query=keyword.value.trim().toLowerCase();
+    const source=byId.get(sourceInput.value),query=keyword.value.trim().toLowerCase();
     const matches=(...terms)=>terms.join(' ').toLowerCase().includes(query);
     if(typeSelect.value!=='exchange')return data.people.filter(p=>p.id!==source.personId&&matches(p.name,p.department));
     return entries.filter(e=>e.personId!==source.personId&&e.date.startsWith(targetMonth+'-')&&
       matches(person(e.personId).name,person(e.personId).department,shift(e.shiftId).name));
   }
-  function drawCalendar(){
-    const cursor=from(targetMonth+'-01'),y=cursor.getFullYear(),m=cursor.getMonth();
-    const firstDay=(cursor.getDay()+6)%7,last=new Date(y,m+1,0).getDate();
-    jump.value=targetMonth;
-    jump.querySelector('b').textContent=monthLabel(targetMonth);
-    jump.setAttribute('aria-label','跳转年月，当前 '+monthLabel(targetMonth));
-    monthButtons[0].disabled=targetMonth<='2000-01';
-    monthButtons[1].disabled=targetMonth>='2099-12';
-    const weekdays='一二三四五六日'.split('').map(d=>`<span class="manual-weekday" aria-label="星期${d}">${d}</span>`).join('');
-    grid.innerHTML=weekdays+'<span aria-hidden="true"></span>'.repeat(firstDay)+Array.from({length:last},(_,i)=>{
-      const date=targetMonth+'-'+String(i+1).padStart(2,'0'),count=byDate.get(date)?.length||0;
-      return `<button type="button" class="manual-date swap-date-day" data-swap-date="${date}" aria-label="${date}，${count} 个可选班次" aria-pressed="${date===targetDate}" ${count?'':'disabled'}><span>${i+1}</span>${count?'<small>'+count+'</small>':''}</button>`;
-    }).join('');
-    $('#swapDateStatus').textContent=targetDate?`${targetDate} · ${byDate.get(targetDate)?.length||0} 个可选班次`:
-      (byDate.size?'点一个日期，再选择当天的班次。':'本月没有匹配的班次，可以换个月或调整搜索。');
-  }
   function renderChoices(resetScroll=true,selectClosest=false){
     const exchange=typeSelect.value==='exchange',matching=candidates();
+    let byDate;
     if(exchange){
-      byDate=new Map();
-      for(const entry of matching){
-        if(!byDate.has(entry.date))byDate.set(entry.date,[]);
-        byDate.get(entry.date).push(entry);
-      }
+      byDate=swapEntriesByDay(matching);
       if(selectClosest){
-        const origin=byId.get(sourceSelect.value).date;
+        const origin=byId.get(sourceInput.value).date;
         const distance=date=>Math.abs(Date.parse(date)-Date.parse(origin));
         targetDate=[...byDate.keys()].sort((a,b)=>distance(a)-distance(b)||a.localeCompare(b))[0]||'';
       }
-      drawCalendar();
+      drawTarget(targetMonth,targetDate,byDate);
     }
-    const rows=exchange?(byDate.get(targetDate)||[]).map(entry=>({...person(entry.personId),id:entry.id,entry})):matching;
+    const rows=exchange?(byDate.get(targetDate)||[]).map(swapEntryRow):matching;
     if(!rows.some(row=>row.id===targetId))targetId='';
-    choices.innerHTML=rows.slice(0,visibleLimit).map(({id,name,department,entry})=>{
-      const shiftInfo=entry?shift(entry.shiftId):null;
-      return `<button type="button" class="swap-choice" data-swap-choice="${esc(id)}" aria-pressed="${id===targetId}">
-        <span><b>${esc(name)}</b>${department?'<small>'+esc(department)+'</small>':''}</span>
-        ${entry?'<span class="swap-choice-slot"><b>'+esc(shiftInfo.name)+'</b><small>'+esc(time(shiftInfo))+'</small></span>':''}
-      </button>`;
-    }).join('')||(exchange&&!targetDate?'':'<div class="empty">没有匹配的对象，请调整筛选条件</div>');
+    choices.innerHTML=rows.slice(0,visibleLimit).map(row=>swapEntryChoice(row,targetId)).join('')||
+      (exchange&&!targetDate?'':'<div class="empty">没有匹配的对象，请调整筛选条件</div>');
     choices.hidden=exchange&&!targetDate;
     if(resetScroll)choices.scrollTop=0;
     more.classList.toggle('hidden',rows.length<=visibleLimit);
@@ -914,32 +987,13 @@ function swapDialog(sourceId=''){
   function resetFilters(){
     const exchange=typeSelect.value==='exchange';
     targetId=targetDate='';visibleLimit=24;keyword.value='';
-    targetMonth=byId.get(sourceSelect.value).date.slice(0,7);
+    targetMonth=byId.get(sourceInput.value).date.slice(0,7);
     $('#swapTargetTitle').textContent=exchange?'对方排班':'替班人员';
     keyword.placeholder=exchange?'姓名、部门或班次':'姓名或部门';
     $('#swapDateCalendar').hidden=!exchange;
     renderChoices(true,exchange);
   }
-  function showMonth(value){
-    if(!validMonth(value)||value===targetMonth)return;
-    targetMonth=value;targetId=targetDate='';visibleLimit=24;renderChoices();
-  }
-  jump.onclick=()=>openMonthPicker(jump);
-  jump.onchange=()=>showMonth(jump.value);
-  monthButtons.forEach((button,i)=>button.onclick=()=>{
-    const cursor=from(targetMonth+'-01');
-    cursor.setMonth(cursor.getMonth()+(i?1:-1));
-    showMonth(key(cursor).slice(0,7));
-    if(button.disabled)monthButtons[1-i].focus();
-  });
-  grid.onclick=event=>{
-    const button=event.target.closest('[data-swap-date]');
-    if(!button||button.disabled)return;
-    const day=button.dataset.swapDate;
-    if(day!==targetDate){targetId='';targetDate=day;visibleLimit=24;renderChoices();}
-    grid.querySelector('[data-swap-date="'+day+'"]')?.focus({preventScroll:true});
-  };
-  sourceSelect.onchange=typeSelect.onchange=resetFilters;
+  typeSelect.onchange=resetFilters;
   keyword.oninput=()=>{visibleLimit=24;renderChoices();};
   choices.onclick=event=>{
     const button=event.target.closest('[data-swap-choice]');
