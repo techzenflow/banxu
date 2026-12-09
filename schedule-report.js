@@ -1,4 +1,4 @@
-const {countCrossShifts,RULES}=require('./smart-schedule');
+const {countCrossShifts,RULES,rotationRoleMatches}=require('./smart-schedule');
 const add=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const labels={white:'白班',night:'夜班',rest:'休息',work:'正常班',duty:'值班'};
 
@@ -9,8 +9,8 @@ function buildScheduleReport(db,month){
   const roster=[...new Set(meta?.roster||db.smartRoster||[])],chosen=new Set(roster),people=new Map(db.people.map(p=>[p.id,p])),shifts=new Map(db.shifts.map(s=>[s.id,s]));
   const first=month+'-01',[year,mon]=month.split('-').map(Number),days=new Date(Date.UTC(year,mon,0)).getUTCDate(),last=add(first,days-1),dates=Array.from({length:days},(_,i)=>add(first,i));
   const issues=[],notes=[],stats=[],daily=[],push=(level,code,message,date='',personId='')=>issues.push({level,code,message,date,personId,name:people.get(personId)?.name||personId});
-  const roleIds=meta?.roleShiftIds||Object.fromEntries(['white','night','rest'].map(role=>{const matches=db.shifts.filter(s=>s.name===labels[role]);return [role,matches.length===1?matches[0].id:null];}));
-  notes.push(meta?'名单、模式和班次映射采用本月发布记录；排班和指定/排除、轮休、跟班规则采用当前数据。':'本月没有发布记录，按当前固定20人名单、唯一同名白班/夜班/休息班次、允许单休及自动上班上限检查。');
+  const roleIds=meta?.roleShiftIds||Object.fromEntries(['white','night','rest'].map(role=>{const matches=rotationRoleMatches(db,role);return [role,matches.length===1?matches[0].id:null];}));
+  notes.push(meta?'名单、模式和班次映射采用本月发布记录；排班和指定/排除、轮休、跟班规则采用当前数据。':'本月没有发布记录，按当前固定20人名单、白班/夜班/休息的班次对应关系、允许单休及自动上班上限检查。');
   notes.push('仅检查名单内人员；缺排不计作休息。相邻记录缺失时只能检查已知边界，不能保证未排月份的衔接。优化提示不属于硬性违规。');
   if(!roster.length||mode==='rotation'&&roster.length!==RULES.people)push('incomplete','roster',mode==='rotation'?'固定模式需要20名不同人员，请先设置名单或发布记录。':'没有周末轮值名单。');
   for(const id of roster)if(!people.has(id))push('incomplete','person','名单中的人员已不存在。','',id);

@@ -156,6 +156,20 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.deepEqual(editedReason.body.entries,cover.body.entries);
     assert.deepEqual(editedReason.body.swaps.at(-1),{...swapRecord,reason:editReason.reason});
     assert.equal((await request('swap',editReason)).status,409);
+    const originalPerson=editedReason.body.people.find(p=>p.id===personId),originalShift=editedReason.body.shifts.find(s=>s.id===shiftId);
+    const renamedPerson='换班回归人员新名',renamedShift='换班回归班次新名';
+    assert.equal((await request('person',{...originalPerson,name:renamedPerson})).status,200);
+    const renamedHistory=await request('shift',{...originalShift,name:renamedShift,start:'08:30'});
+    assert.equal(renamedHistory.status,200);
+    assert.equal(renamedHistory.body.swaps[0].before[0].personName,renamedPerson);
+    assert.equal(renamedHistory.body.swaps[0].before[0].shiftName,renamedShift);
+    assert.equal(renamedHistory.body.swaps[0].before[0].start,originalShift.start);
+    assert.ok(renamedHistory.body.swaps[0].after.some(e=>e.personId===personId&&e.personName===renamedPerson));
+    const rawHistory=JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8')).swaps[0].before[0];
+    assert.equal(rawHistory.personName,originalPerson.name);
+    assert.equal(rawHistory.shiftName,originalShift.name);
+    assert.equal((await request('person',originalPerson)).status,200);
+    assert.equal((await request('shift',originalShift)).status,200);
     const updateNote=await request('entry',{id:source.id,date:source.date,personId:thirdPerson,shiftId:source.shiftId,note:'更新交接备注'});assert.equal(updateNote.status,200);assert.equal(updateNote.body.entries.find(e=>e.id===source.id).note,'更新交接备注');
     const vm=require('node:vm'),elements=new Map();const context=vm.createContext({fixture:updateNote.body,document:{querySelector:s=>{if(!elements.has(s))elements.set(s,{addEventListener(){},showModal(){this.open=true;},close(){this.open=false;},classList:{add(){},remove(){},toggle(){}},style:{}});return elements.get(s);},querySelectorAll:()=>[]},fetch:()=>new Promise(()=>{}),console});vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);const rendered=vm.runInContext(`data=fixture; const e=data.entries.find(e=>e.id===${JSON.stringify(source.id)}); selected=e.date; month=from(e.date); calendar(); const monthHTML=$('#content').innerHTML; view='week'; calendar(); showSwapDetails(e); ({chip:calendarChip(e),details:swapDetails(e),calendar:monthHTML,week:$('#content').innerHTML,dayDetails:$('#detail').innerHTML,popup:$('#swapDetailBody').innerHTML,opened:$('#swapDetailDialog').open})`,context);assert.match(rendered.chip,/swap-mark/);assert.match(rendered.chip,/data-view-swap/);assert.doesNotMatch(rendered.chip,/测试替班|更新交接备注/);assert.match(rendered.details,/共 2 次调整/);assert.match(rendered.popup,/测试互换/);assert.match(rendered.popup,/测试替班/);assert.match(rendered.popup,/2031-04-22/);assert.match(rendered.popup,/测试交接/);assert.match(rendered.popup,/更新交接备注/);assert.match(rendered.popup,/08:00–16:00/);assert.match(rendered.popup,/12:00–20:00/);assert.ok(rendered.popup.includes(login.body.people[0].name)&&rendered.popup.includes(login.body.people[1].name)&&rendered.popup.includes(login.body.people[2].name));assert.match(rendered.calendar,/swap-mark/);assert.match(rendered.week,/swap-mark/);assert.doesNotMatch(rendered.calendar,/测试替班|更新交接备注/);assert.doesNotMatch(rendered.week,/测试替班|更新交接备注/);assert.match(rendered.dayDetails,/查看换班详情/);assert.equal(rendered.opened,true);
     assert.match(rendered.calendar,/id="calendarStats"/);
@@ -300,6 +314,17 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     function verifyRestQuality(plan){const maxAllowed=7;assert.equal(plan.summary.singleRestDays,0);assert.equal(plan.summary.minRestBlock,2);assert.ok(plan.summary.maxRestBlock<=4);assert.ok(plan.summary.maxWorkStreak<=maxAllowed);for(const row of plan.stats){const daily=plan.entries.filter(e=>e.personId===row.personId).sort((a,b)=>a.date.localeCompare(b.date)),runs=[];let consecutive=0,work=0,maxWork=0,previousRole='';for(const e of daily){if(e.role==='rest'){maxWork=Math.max(maxWork,work);work=0;consecutive++;}else{assert.ok(!(previousRole==='night'&&e.role==='white'),'月内避免夜班次日直接转白班');if(consecutive)runs.push(consecutive);consecutive=0;work++;}previousRole=e.role;}if(consecutive)runs.push(consecutive);maxWork=Math.max(maxWork,work);assert.ok(runs.length>0);assert.ok(runs.every(n=>n>=2&&n<=4),`${row.personId}: ${runs}`);assert.ok(maxWork<=maxAllowed);assert.equal(row.singleRestDays,0);assert.equal(row.maxWorkStreak,maxWork);}}
     assert.equal((await request('smart/preview',{month:'2032-01',roster:roster.slice(0,19)})).status,400);
     for(const [month,days] of [['2032-01',31],['2032-02',29],['2032-03',31],['2032-04',30]]){const restMode=days<30?'single':'continuous',preview=await request('smart/preview',{month,roster,restMode});assert.equal(preview.status,200,JSON.stringify(preview.body));const plan=preview.body;verifyPlan(plan,days);if(restMode==='continuous')verifyRestQuality(plan);if(!firstPlan)firstPlan=plan;assert.ok(!(await request('data')).body.smartMonths[month]);assert.equal((await request('smart/publish',{month,roster,restMode,signature:'wrong'})).status,409);const publish=await request('smart/publish',{month,roster,restMode,signature:plan.signature});assert.equal(publish.status,200,JSON.stringify(publish.body));assert.equal(publish.body.entries.filter(e=>e.date.startsWith(month+'-')&&roster.includes(e.personId)).length,days*20);assert.ok(publish.body.smartMonths[month]);}
+    const rotationBefore=(await request('data')).body;
+    const whiteShift=rotationBefore.shifts.find(s=>s.id===firstPlan.roleShifts.white.id);
+    assert.equal((await request('shift',{...whiteShift,name:'日勤回归'})).status,200);
+    const rotationRenamed=await request('smart/preview',{month:'2033-02',roster});
+    assert.equal(rotationRenamed.status,200,JSON.stringify(rotationRenamed.body));
+    assert.deepEqual([rotationRenamed.body.roleShifts.white.id,rotationRenamed.body.roleShifts.white.name],[whiteShift.id,'日勤回归']);
+    assert.ok(!rotationRenamed.body.newShifts.some(s=>s.name==='白班'));
+    const renamedReport=await request('schedule-report',{month:'2033-02'});
+    assert.equal(renamedReport.status,200);
+    assert.ok(!renamedReport.body.issues.some(issue=>issue.code==='shift'));
+    assert.equal((await request('shift',whiteShift)).status,200);
     const feb28=await request('smart/preview',{month:'2033-02',roster});assert.equal(feb28.status,200);previousLast=null;verifyPlan(feb28.body,28);assert.equal(feb28.body.restMode,'single');const febContinuous=await request('smart/preview',{month:'2033-02',roster,restMode:'continuous'});assert.equal(febContinuous.status,200,JSON.stringify(febContinuous.body));verifyRestQuality(febContinuous.body);verifyRestQuality(firstPlan);
     for(const [month,days] of [['2037-02',28],['2036-02',29],['2037-06',30],['2037-07',31]]){const result=await request('smart/preview',{month,roster,restMode:'single'});assert.equal(result.status,200,JSON.stringify(result.body));const plan=result.body;assert.equal(plan.restMode,'single');assert.equal(plan.summary.restMode,'single');assert.ok(plan.summary.singleRestDays>=0);assert.ok(plan.summary.shiftChanges<=80,JSON.stringify(plan.summary));assert.ok(plan.summary.maxPersonShiftChanges<=8);for(const st of plan.stats){const worked=plan.entries.filter(e=>e.personId===st.personId&&e.role!=='rest');const changes=worked.slice(1).filter((e,i)=>e.role!==worked[i].role).length;assert.equal(st.shiftChanges,changes);}assert.equal(plan.summary.shiftChanges,plan.stats.reduce((n,s)=>n+s.shiftChanges,0));assert.equal(plan.summary.singleRestDays,plan.stats.reduce((n,s)=>n+s.singleRestDays,0));assert.ok(plan.stats.every(s=>s.attendance===22&&s.white>0&&s.night>0&&s.rest===days-22));assert.ok(plan.daily.every(d=>d.night===7&&d.white>=7&&d.rest<=6&&d.white+d.rest===13));const modeMismatch=await request('smart/publish',{month,roster,restMode:'continuous',signature:plan.signature});if(days===29&&modeMismatch.status===400)assert.match(modeMismatch.body.error,/白班至少7人/);else assert.equal(modeMismatch.status,409);}
     assert.equal((await request('smart/preview',{month:'2037-06',roster,restMode:'invalid'})).status,400);
@@ -555,9 +580,21 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.deepEqual(calendarFile.calendar,calendarMeta);
     const calendarRecord=(await request('backups')).body.files.find(file=>file.name===calendarBackup.body.name);
     assert.deepEqual(calendarRecord.calendar,calendarMeta);
+    assert.equal(calendarRecord.originalCalendarName,undefined);
+    const newCalendarName='一组团队日历（新版）';
+    assert.equal((await request('calendars',{action:'rename',id:sharedId,name:newCalendarName},sharedId)).status,200);
+    const listedAfterRename=(await request('backups')).body.files.find(file=>file.name===calendarBackup.body.name);
+    assert.deepEqual(listedAfterRename.calendar,{id:sharedId,name:newCalendarName});
+    assert.equal(listedAfterRename.originalCalendarName,calendarMeta.name);
+    cookie=viewerCookie;
+    const editorList=(await request('backups')).body.files.find(file=>file.name===calendarBackup.body.name);
+    assert.deepEqual(editorList.calendar,{id:sharedId,name:newCalendarName});
+    cookie=ownerCookie;
     const adminDownload=await request('backups/download?name='+calendarBackup.body.name);
     assert.equal(adminDownload.status,200);
     assert.match(adminDownload.body.signature,/^[a-f0-9]{64}$/);
+    assert.deepEqual(adminDownload.body.calendar,calendarMeta);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'snapshots',calendarBackup.body.name),'utf8')),calendarFile);
     const {decodeBackup}=require('./deployment');
     const calendarContents=decodeBackup(calendarFile,calendarPassword);
     assert.deepEqual(calendarContents.notes,{'2034-07-01':'团队独立备注'});
@@ -570,11 +607,14 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const scopedRestore=await request('backups/restore',{file:calendarFile,password:calendarPassword,currentPassword:'NewPassword123',confirm:true});
     assert.equal(scopedRestore.status,200,JSON.stringify(scopedRestore.body));
     assert.equal(scopedRestore.body.calendarData.calendar.id,sharedId);
+    assert.equal(scopedRestore.body.calendarData.calendar.name,newCalendarName);
     assert.deepEqual(readDatabase(),{...beforeScopedRestore,calendars:beforeScopedRestore.calendars.map(item=>item.id===sharedId?{...item,data:calendarContents}:item)});
     const safetyRecord=(await request('backups')).body.files.find(file=>file.name!==calendarRecord.name&&file.calendar?.id===sharedId);
     assert.ok(safetyRecord.encrypted);
     const safetyCopy=JSON.parse(fs.readFileSync(path.join(dir,'snapshots',safetyRecord.name),'utf8'));
     assert.deepEqual(decodeBackup(safetyCopy,calendarPassword).notes,{'2034-07-01':'恢复前变更'});
+    assert.equal(safetyCopy.calendar.name,newCalendarName);
+    assert.equal(safetyRecord.originalCalendarName,undefined);
     cookie=viewerCookie;
     assert.equal((await request('data',undefined,sharedId)).body.notes['2034-07-01'],'团队独立备注');
     assert.equal((await request('backups/download?name='+calendarBackup.body.name)).status,200);

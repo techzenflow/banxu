@@ -10,6 +10,22 @@ const sameSet=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 const ROLE_DEFS={white:{id:'smart-white',name:'白班',start:'08:00',end:'20:00',color:'blue'},night:{id:'smart-night',name:'夜班',start:'20:00',end:'08:00',color:'purple'},rest:{id:'smart-rest',name:'休息',start:'',end:'',color:'gray'}};
 const roleName={white:'白班',night:'夜班',rest:'休息'};
 
+// Rotation roles are scheduling concepts, independent of user-editable shift labels.
+function rotationRoleMatches(db,role){
+  const def=ROLE_DEFS[role];
+  const tagged=db.shifts.filter(s=>s.rotationRole===role);
+  if(tagged.length)return tagged;
+  const historical=Object.keys(db.smartMonths||{}).sort().reverse().map(month=>db.smartMonths[month]).find(meta=>meta?.mode!=='weekend'&&meta?.roleShiftIds?.[role]);
+  const linked=historical&&db.shifts.find(s=>s.id===historical.roleShiftIds[role]&&(!s.rotationRole||s.rotationRole===role));
+  if(linked)return [linked];
+  const builtIn=db.shifts.find(s=>s.id===def.id&&(!s.rotationRole||s.rotationRole===role));
+  if(builtIn)return [builtIn];
+  return db.shifts.filter(s=>!s.rotationRole&&s.name===def.name);
+}
+function rotationRoleForShift(db,id){
+  return Object.keys(ROLE_DEFS).find(role=>{const matches=rotationRoleMatches(db,role);return matches.length===1&&matches[0].id===id;});
+}
+
 // Constraint-aware allocation. Night workers remain on night until the next
 // rest block. A bounded backtracking search looks ahead to mandatory nights,
 // preventing an earlier optional assignment from blocking a later exclusion.
@@ -148,7 +164,8 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   if(restGroups.length){const peers=new Map(roster.map(id=>[id,new Set()]));for(const g of restGroups)for(const id of g.personIds)for(const other of g.personIds)if(other!==id)peers.get(id).add(other);const limit=Math.floor(days/restDays)+1;function clique(ids,chosen=[]){if(chosen.length===limit)return chosen;if(chosen.length+ids.length<limit)return null;for(let i=0;i<=ids.length-(limit-chosen.length);i++){const id=ids[i],found=clique(ids.slice(i+1).filter(other=>peers.get(id).has(other)),[...chosen,id]);if(found)return found;}return null;}const conflict=clique(roster);if(conflict)fail(`多条不可同时轮休规则组合后产生冲突（${conflict.map(id=>peopleById.get(id).name).join('、')}）：互斥休息总量超过本月天数，请调整人员组合`);}
   for(const rule of exclusions){const d=Number(rule.date.slice(8))-1;if(d<0||d>=days||!Array.isArray(rule.roles)||rule.roles.some(r=>!roleName[r]))fail('存在无效班次排除规则，请检查');for(const role of rule.roles)excludedByPerson.get(rule.personId)[d].add(role);}
   const excluded=(id,d,role)=>excludedByPerson.get(id)[d].has(role),forceRest=(id,d)=>excluded(id,d,'white')&&excluded(id,d,'night');
-  const roleShifts={},newShifts=[];for(const [role,def] of Object.entries(ROLE_DEFS)){const matches=db.shifts.filter(s=>s.name===def.name);if(matches.length>1)fail(`班次管理中存在多个“${def.name}”，请保留一个唯一班次`);if(matches.length===1)roleShifts[role]=matches[0];else{if(db.shifts.some(s=>s.id===def.id))fail(`班次标识冲突：${def.name}`);roleShifts[role]={...def};newShifts.push(roleShifts[role]);}}
+  const roleShifts={},newShifts=[];for(const [role,def] of Object.entries(ROLE_DEFS)){const matches=rotationRoleMatches(db,role);if(matches.length>1)fail(`班次管理中存在多个“${def.name}”，请保留一个唯一班次`);if(matches.length===1)roleShifts[role]=matches[0];else{if(db.shifts.some(s=>s.id===def.id))fail(`班次标识冲突：${def.name}`);roleShifts[role]={...def};newShifts.push(roleShifts[role]);}}
+  if(new Set(Object.values(roleShifts).map(s=>s.id)).size!==3)fail('白班、夜班及休息必须使用不同班次');
   const {white,night,rest}=roleShifts,validTime=t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);if(!validTime(white.start)||!validTime(white.end)||!validTime(night.start)||!validTime(night.end)||white.start>=white.end||night.start<=night.end||night.end>white.start||white.end>night.start||rest.start||rest.end)fail('请在班次管理设置不重叠的白班、跨夜夜班及无时间的休息班次');
   const roleFor=shiftId=>Object.keys(roleShifts).find(role=>roleShifts[role].id===shiftId),selectedEntries=db.entries.filter(e=>roster.includes(e.personId));
   const stateOn=date=>{const entries=selectedEntries.filter(e=>e.date===date),state={white:[],night:[],rest:[]};if(entries.length!==20||new Set(entries.map(e=>e.personId)).size!==20)return null;for(const entry of entries){const role=roleFor(entry.shiftId);if(!role)return null;state[role].push(entry.personId);}return state.night.length===7?state:null;};
@@ -313,4 +330,4 @@ function buildSmartPlan(db,month,rosterIds,{mode='rotation',restMode='single',ma
   return {month,restMode,maxWorkDays,optimization,roster,entries,stats:statsList,daily,roleShifts,newShifts,whiteGroup,nightGroup,handover,previousDate:before?dayKey(prevDate):null,firstDay:entries.filter(e=>e.date===month+'-01'),summary,warnings,exclusions,restGroups,followGroups,followReport,existingCount:existing.length,outsiderCount:outsiders.length,signature};
 }
 
-module.exports={buildSmartPlan,RULES,countCrossShifts};
+module.exports={buildSmartPlan,RULES,countCrossShifts,rotationRoleMatches,rotationRoleForShift};

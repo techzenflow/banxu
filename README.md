@@ -4,7 +4,7 @@
 
 ## Docker 快速部署
 
-正式镜像由 GitHub Actions 构建，支持 Linux AMD64 和 ARM64。在服务器的专用部署目录下载 [docker-compose.yml](docker-compose.yml) 并启动。
+正式镜像基于 Alpine，由 GitHub Actions 构建并在 Linux AMD64 和 ARM64 上分别验收。在服务器的专用部署目录下载 [docker-compose.yml](docker-compose.yml) 并启动。
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/techzenflow/banxu/main/docker-compose.yml &&

@@ -4,7 +4,7 @@
 
 ## 使用已发布的 Docker 镜像
 
-正式镜像为 `techzenflow/banxu`，支持 Linux AMD64 和 ARM64。在专用部署目录下载 [docker-compose.yml](../docker-compose.yml)。该文件使用 `latest`、映射宿主机 3000 端口，并把数据保存在 `./banxu_data`。
+正式镜像为 `techzenflow/banxu`，基于 Alpine，支持 Linux AMD64 和 ARM64。容器基础系统的变化不要求更换宿主机系统或数据挂载。需要回退到上一个 Debian 版时，可将镜像固定为 `techzenflow/banxu:v1.21.46`。在专用部署目录下载 [docker-compose.yml](../docker-compose.yml)。该文件使用 `latest`、映射宿主机 3000 端口，并把数据保存在 `./banxu_data`。
 
 ```bash
 docker compose up -d --pull always
@@ -73,7 +73,7 @@ docker compose logs banxu
 
 只有推送 `vX.Y.Z` 版本标签才会触发[镜像发布流程](../.github/workflows/docker.yml)。普通分支提交（包括推送 `main`）和拉取请求不会触发这个流程。发布流程先运行 `npm run check` 和 `npm test`，包括应用测试和跨月排班回归；有失败时不构建也不推送镜像。平时可在本地运行同样的检查。
 
-正式发布标签必须与 `package.json` 的版本一致。工作流会比较上一个版本标签和当前标签的应用源码及 Docker 构建配置，有变化时才构建镜像，并同时发布版本标签和 `latest`。仅改文档或只改版本号，无需打发布标签。
+只在推送正式 Git 版本标签时构建，标签必须与 `package.json` 的版本一致。工作流会检查应用与构建配置的变更，先在 AMD64 和 ARM64 测试候选 Alpine 镜像，通过后再将同一镜像指向正式版本标签、`latest` 和 `alpine-latest`。仅推送 `main` 不构建、不发布。
 
 需要发布到自己的 Docker Hub 仓库时，先建立 `banxu` 仓库，再到 GitHub 仓库的 **Settings → Secrets and variables → Actions** 配置以下两项。
 
