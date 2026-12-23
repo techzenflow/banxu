@@ -161,6 +161,10 @@ function bindableAccounts(scope){
   // Include disabled accounts so existing bindings can still be removed.
   return db.accounts.filter(account=>!ids||ids.has(account.id));
 }
+function removeCalendarAccess(account,calendarId){
+  const updated=myShifts.withoutBinding(account,calendarId);
+  return account.defaultCalendarId===calendarId?{...updated,defaultCalendarId:TEAM_CALENDAR}:updated;
+}
 function pruneMissingShiftBindings(db,calendarId,people){
   const ids=new Set(people.map(p=>p.id));
   return db.accounts.map(account=>{
@@ -422,6 +426,33 @@ const server=http.createServer(async(req,res)=>{
       if(!validPassword(b.password))return json(res,400,{error:'新密码需为8至200个字符'});
       account.salt=crypto.randomBytes(16).toString('hex');account.password=hash(b.password,account.salt);revokeSessions(account.id,t);save();return json(res,200,publicData(account,calendarId));
     }else if(p==='/api/calendars'){
+      if(b.action==='delete-preview'||b.action==='delete'){
+        audit.action=b.action;
+        if(b.id===TEAM_CALENDAR)return json(res,403,{error:'内置团队日历不可删除'});
+        const target=db.calendars.find(c=>c.id===b.id&&c.ownerId===account.id);
+        if(!target)return json(res,404,{error:'日历不存在或你不是创建者'});
+        audit.calendarId=target.id;
+        const points=db.calendarClearRecovery||[];
+        const recoveryPoints=points.filter(point=>point.calendarId===target.id);
+        const references=db.accounts.filter(a=>a.defaultCalendarId===target.id||myShifts.personIdFor(a,target.id))
+          .map(a=>[a.id,a.defaultCalendarId===target.id,myShifts.personIdFor(a,target.id)]);
+        const signature=crypto.createHash('sha256').update(JSON.stringify({target,recoveryPoints,references})).digest('hex');
+        if(b.action==='delete-preview'){
+          const {people,shifts,entries,overtime,notes,swaps,smartMonths}=scheduleData(target.data);
+          return json(res,200,{id:target.id,name:target.name,signature,counts:{
+            people:people.length,shifts:shifts.length,entries:entries.length,overtime:overtime.length,
+            notes:Object.keys(notes).length,swaps:swaps.length,plans:Object.keys(smartMonths).length,
+            recovery:recoveryPoints.length,members:target.members?.length||0
+          }});
+        }
+        if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'尚未确认或日历内容已变化，请重新打开删除窗口核对'});
+        const next={...db,calendars:db.calendars.filter(c=>c.id!==target.id),
+          accounts:db.accounts.map(a=>removeCalendarAccess(a,target.id)),
+          calendarClearRecovery:points.filter(point=>point.calendarId!==target.id)};
+        save(next);db=next;
+        const current=currentAccount(t);
+        return json(res,200,publicData(current,calendarId===target.id?loginCalendar(current):calendarId));
+      }
       const name=clean(b.name,40);if(!name)return json(res,400,{error:'请输入日历名称'});
       if(db.calendars.some(c=>c.ownerId===account.id&&c.name===name&&!(['rename','share'].includes(b.action)&&c.id===b.id)))return json(res,409,{error:'你已经有同名日历'});
       if(b.action==='create'){
@@ -439,8 +470,7 @@ const server=http.createServer(async(req,res)=>{
           const sharedIds=new Set([calendar.ownerId,...b.members.map(m=>m.accountId)]);
           next.accounts=db.accounts.map(a=>{
             if(sharedIds.has(a.id))return a;
-            const updated=myShifts.withoutBinding(a,calendar.id);
-            return a.defaultCalendarId===calendar.id?{...updated,defaultCalendarId:TEAM_CALENDAR}:updated;
+            return removeCalendarAccess(a,calendar.id);
           });
         }
         save(next);db=next;return json(res,200,publicData(account,calendarId));

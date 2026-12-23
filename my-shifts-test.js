@@ -77,7 +77,7 @@ async function testNavigation(){
     assert.equal(element('#breadcrumb').textContent,'我的班表');
   }
   const secondary='00000000-0000-0000-0000-000000000001';
-  context.fixture.calendars=[{id:'team',kind:'team',name:'团队'},{id:secondary,kind:'private',name:'私人'}];
+  context.fixture.calendars=[{id:'team',kind:'team',name:'团队'},{id:secondary,kind:'private',name:'私人',canManage:true},{id:'shared',kind:'team',name:'他人的共享日历',canEdit:true,canManage:false}];
   context.fixture.account.defaultCalendarId=secondary;
   context.localStorage={getItem:()=> 'team',setItem(){}};
   context.fetch=async (route,{headers})=>{
@@ -93,6 +93,7 @@ async function testNavigation(){
   const list=vm.runInContext("page='calendars';calendars();$('#content').innerHTML",context);
   assert.match(list,/<span class="badge blue">默认日历<\/span>/);
   assert.match(list,/data-default-calendar="team"/);
+  assert.deepEqual([...list.matchAll(/data-delete-calendar="([^"]+)"/g)].map(m=>m[1]),[secondary]);
   assert.doesNotMatch(list,new RegExp('data-default-calendar="'+secondary+'"'));
   context.fetch=async (route,request)=>{
     assert.equal(route,'/api/preferences');
@@ -306,6 +307,10 @@ async function testApi(){
     const shared=(await req('calendars',admin,{action:'create',name:'Shared test',kind:'team',includeSelf:false,members:[{accountId:v.id,role:'edit'}]})).value.calendar.id;
     const sharedPeople=await seed(shared,admin);
     await bind(viewer,v.id,sharedPeople.a.id,null,shared,403);
+    await req('calendars',viewer,{action:'delete-preview',id:shared},shared,404);
+    await req('calendars',viewer,{action:'delete',id:shared,confirm:true},shared,404);
+    await req('calendars',admin,{action:'delete',id:'team',confirm:true},'team',403);
+    await req('calendars',admin,{action:'delete-preview',id:privateCalendar},'team',404);
     await bind(admin,v.id,sharedPeople.a.id,null,shared);
     assert.equal((await req(summary,viewer)).value.calendars.length,2);
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
@@ -322,6 +327,41 @@ async function testApi(){
     assert.equal((await req(summary,viewer)).value.calendars.length,1);
     await bind(admin,v.id,null,a.id);
     assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
+
+    await bind(admin,v.id,sharedPeople.a.id,null,shared);
+    await req('preferences',viewer,{defaultCalendarId:shared});
+    await req('preferences',admin,{defaultCalendarId:shared});
+    const calendarPreview=async(auth,id)=>(await req('calendars',auth,{action:'delete-preview',id})).value;
+    const stale=await calendarPreview(admin,shared);
+    assert.equal(stale.counts.members,1);
+    assert.equal(stale.counts.entries,2);
+    const deletion={action:'delete',id:shared,signature:stale.signature};
+    await req('calendars',admin,deletion,shared,409);
+    await req('note',admin,{date:day,note:'updated after preview'},shared);
+    await req('calendars',admin,{...deletion,confirm:true},shared,409);
+    const clear={scope:'month',month:day.slice(0,7),sections:['notes']};
+    const check=(await req('demo-clear',admin,{...clear,action:'preview'},shared)).value;
+    await req('demo-clear',admin,{...clear,action:'clear',confirm:true,signature:check.signature},shared);
+    const sharedBackup=(await req('backups/create',admin,{calendarId:shared})).value;
+    const current=await calendarPreview(admin,shared);
+    assert.equal(current.counts.recovery,1);
+    const after=(await req('calendars',admin,{...deletion,confirm:true,signature:current.signature},shared)).value;
+    assert.equal(after.calendar.id,'team');
+    assert.equal(after.account.defaultCalendarId,'team');
+    assert.ok(!after.calendars.some(c=>c.id===shared));
+    await req('data',viewer,undefined,shared,404);
+    assert.equal((await req('data',viewer)).value.account.defaultCalendarId,'team');
+    assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
+    const stored=JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'));
+    assert.ok(!stored.calendarClearRecovery.some(point=>point.calendarId===shared));
+    assert.ok(!stored.accounts.some(account=>account.shiftBindings?.[shared]));
+    await req('backups/download?name='+sharedBackup.name,admin);
+    await req('backups/download?name='+sharedBackup.name,viewer,undefined,'team',404);
+    const own=await calendarPreview(viewer,privateCalendar);
+    const removed=(await req('calendars',viewer,{action:'delete',id:privateCalendar,confirm:true,signature:own.signature},'team')).value;
+    assert.equal(removed.calendar.id,'team');
+    assert.ok(!removed.calendars.some(c=>c.id===privateCalendar));
+    await req('data',viewer,undefined,privateCalendar,404);
   }finally{
     child.kill();if(child.exitCode===null&&child.signalCode===null)await once(child,'exit');
     fs.rmSync(dir,{recursive:true,force:true});

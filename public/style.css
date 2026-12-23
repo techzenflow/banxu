@@ -636,3 +636,11 @@
 @media(min-width:601px){
   #dayDetailDialog{inset:0;margin:auto;border-radius:16px;max-width:min(440px,92vw);max-height:80vh}
 }
+
+.calendar-card-actions .delete-calendar{color:#b02f39;margin-inline-start:auto}
+.calendar-card-actions .delete-calendar:hover{background:#fff1f2;border-radius:6px}
+.calendar-delete-preview{display:grid;gap:14px;line-height:1.6;overflow-wrap:anywhere}
+.calendar-delete-preview p,.calendar-delete-preview h3,.calendar-delete-preview .person-delete-impact{margin:0}
+.calendar-delete-preview p{font-size:14px}
+.calendar-delete-preview .calendar-self-check{margin:0}
+.calendar-delete-preview .hint button{display:block;padding-left:0}

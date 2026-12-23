@@ -105,6 +105,7 @@ function requestAudit(root, env = process.env) {
         durationMs:Number((process.hrtime.bigint() - start) / 1000000n),
         clientIp:clientIp ?? null, accountId:context.account?.id ?? null, role:context.account?.role ?? null,
         ...(context.calendarId ? {calendarId:context.calendarId} : {}),
+        ...(context.action ? {action:context.action} : {}),
         ...(context.snapshot ? {snapshot:context.snapshot} : {}),
         ...(context.sections ? {sections:context.sections} : {}),
         ...(context.retentionDays !== undefined ? {retentionDays:context.retentionDays} : {})
