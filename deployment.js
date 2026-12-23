@@ -253,6 +253,14 @@ function validateRestore(data){
   schedule(data);
   if(!records(data.accounts,a=>str(a.id)&&str(a.username)&&str(a.name)&&str(a.salt)&&typeof a.password==='string'&&/^[a-f0-9]{128}$/.test(a.password)&&['admin','viewer'].includes(a.role)&&typeof a.active==='boolean')||!unique(data.accounts)||new Set(data.accounts.map(a=>a.username.trim().toLowerCase())).size!==data.accounts.length||!data.accounts.some(a=>a.active&&a.owner===true&&a.role==='admin')||!records(data.calendars,c=>str(c.id)&&str(c.name)&&(c.kind===undefined||['team','private'].includes(c.kind))&&data.accounts.some(a=>a.id===c.ownerId)&&object(c.data))||!unique(data.calendars))fail();
   const accountIds=new Set(data.accounts.map(a=>a.id));
+  if(data.calendars.some(c=>c.id==='team'))fail();
+  const team=data.teamCalendar;
+  if(team!==undefined&&team!==null){
+    if(!object(team)||team.id!=='team'||team.kind!=='team'||!str(team.name)||team.name.length>40||
+       !data.accounts.some(a=>a.id===team.ownerId&&a.owner&&a.active&&a.role==='admin')||
+       !records(team.members,m=>m.accountId!==team.ownerId&&accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||
+       !distinct(team.members.map(m=>m.accountId)))fail();
+  }
   for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
   return data;
 }
@@ -282,6 +290,9 @@ function restoreBackup(file, password, current, targetCalendarId) {
   if (sections.includes('team')) {
     if (!data.team || typeof data.team !== 'object' || Array.isArray(data.team)) throw new Error('团队日历备份内容无效');
     Object.assign(next, scheduleData(data.team));
+    // Old module backups had no ACL. Never infer sharing with unrelated accounts.
+    if(Object.hasOwn(data.team,'teamCalendar'))next.teamCalendar=data.team.teamCalendar;
+    else if(!next.teamCalendar)next.teamCalendar={id:'team',kind:'team',name:'团队共享日历',ownerId:next.accounts.find(a=>a.owner&&a.active&&a.role==='admin')?.id,members:[]};
   }
   if (sections.includes('calendars')) next.calendars = data.calendars;
   if (Array.isArray(next.accounts) && Array.isArray(next.calendars)) {
@@ -299,7 +310,7 @@ function createSnapshot(root,data,password='',sections=backupSections,calendar=n
   const selected = calendar ? null : selectBackupSections(sections);
   const partial = selected && selected.length < backupSections.length;
   const content = calendar ? scheduleData(calendar.data) :
-    partial ? Object.fromEntries(selected.map(section => [section, section === 'team' ? scheduleData(data) : data[section]])) : data;
+    partial ? Object.fromEntries(selected.map(section => [section, section === 'team' ? {...scheduleData(data),teamCalendar:data.teamCalendar} : data[section]])) : data;
   const file=encodeBackup(content,password,partial?selected:null,calendar);
   const name='banxu-'+file.createdAt.replace(/[:.]/g,'-')+'-'+crypto.randomBytes(4).toString('hex')+'.json';
   fs.writeFileSync(path.join(dir,name),JSON.stringify(file),{flag:'wx',mode:0o600});return name;

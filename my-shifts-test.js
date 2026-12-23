@@ -164,6 +164,7 @@ async function testApi(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banxu-my-shifts-'));
   // PORT is sourced from config. Ask the OS for a free loopback port and give it
   // to the isolated server immediately after the probe socket closes.
+  require('./test/legacy-schedule')(dir,'TestPassword123');
   const probe=require('node:net').createServer();
   probe.listen(0,'127.0.0.1');await once(probe,'listening');
   const port=probe.address().port;
@@ -201,6 +202,7 @@ async function testApi(){
     admin=(await req('login','',{username:'admin',password:'TestPassword123'})).cookie;
     const create=async username=>(await req('accounts',admin,{action:'create',username,name:'同名',password:'ViewerPassword123',role:'viewer'})).value.accounts.find(a=>a.username===username);
     const v=await create('viewer1'),o=await create('viewer2');
+    await req('calendars',admin,{action:'share',id:'team',name:'原团队日历',members:[{accountId:v.id,role:'view'},{accountId:o.id,role:'view'}]});
     viewer=(await req('login','',{username:v.username,password:'ViewerPassword123'})).cookie;
     other=(await req('login','',{username:o.username,password:'ViewerPassword123'})).cookie;
     assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
@@ -309,7 +311,7 @@ async function testApi(){
     await bind(viewer,v.id,sharedPeople.a.id,null,shared,403);
     await req('calendars',viewer,{action:'delete-preview',id:shared},shared,404);
     await req('calendars',viewer,{action:'delete',id:shared,confirm:true},shared,404);
-    await req('calendars',admin,{action:'delete',id:'team',confirm:true},'team',403);
+    await req('calendars',admin,{action:'delete',id:'team',confirm:true},'team',409);
     await req('calendars',admin,{action:'delete-preview',id:privateCalendar},'team',404);
     await bind(admin,v.id,sharedPeople.a.id,null,shared);
     assert.equal((await req(summary,viewer)).value.calendars.length,2);

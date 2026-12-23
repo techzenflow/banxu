@@ -15,6 +15,7 @@ async function run(){
   await new Promise(resolve=>listener.close(resolve));
   let child,cookie='';
   const password='RecoveryTest123!';
+  require('./test/legacy-schedule')(dir,password);
   const month='2035-06', target='2035-06-30', other='2035-07-01';
   async function request(route,body,calendar='team'){
     const response = await fetch('http://127.0.0.1:'+port+'/api/'+route,{
@@ -52,7 +53,8 @@ async function run(){
     const [person,otherPerson]=login.people;
     const [day,,night]=login.shifts;
     const another=(await ok('calendars',{action:'create',name:'另一份测试日历'})).calendar.id;
-    await ok('accounts',{action:'create',username:'recover_viewer',name:'测试只读账号',role:'viewer',password});
+    const created=await ok('accounts',{action:'create',username:'recover_viewer',name:'测试只读账号',role:'viewer',password});
+    await ok('calendars',{action:'share',id:'team',name:'共享日历',members:[{accountId:created.accounts.find(a=>a.username==='recover_viewer').id,role:'view'}]});
     await ok('entry',{date:target,personId:person.id,shiftId:night.id});
     await ok('note',{date:target,note:'原备注'});
     await ok('note',{date:other,note:'隔月备注'});

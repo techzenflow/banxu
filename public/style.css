@@ -644,3 +644,7 @@
 .calendar-delete-preview p{font-size:14px}
 .calendar-delete-preview .calendar-self-check{margin:0}
 .calendar-delete-preview .hint button{display:block;padding-left:0}
+
+@media(max-width:600px){
+  .app>main>header:not(.settings-header):has(#calendarPicker[hidden]){display:none}
+}

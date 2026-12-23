@@ -1,16 +1,16 @@
 const $=s=>document.querySelector(s), esc=(v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`, from=s=>new Date(s+'T00:00:00'), today=key(new Date()), weekdays=['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
-let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='team', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
+let data, selected=today, month=from(today), page='calendar', personFilter='', shiftFilter='', view='month', modalHandler, toastTimer, smartMonth='', smartSelection=null, smartPreview=null, activeCalendarId='', calendarSwitchVersion=0, holidayYear=0, holidaySyncMessage='';
 let smartRestMode='single',smartMaxWorkDays='auto',smartOptimization='min-cross',smartModeMonth='',smartModeCalendar='';
 let smartStrategy='rotation',smartStrategyMonth='',smartStrategyCalendar='',weekendSelection=null,weekendShiftIds={},weekendContext='',weekendStartAnchor={},backupPage=1;
 let auditDay='',auditCursors=[],calendarFiltersOpen=false,calendarPreferenceSaving=null;
 const person=id=>data.people.find(x=>x.id===id)||{name:'未知人员',department:''}, shift=id=>data.shifts.find(x=>x.id===id)||{name:'未知班次',color:'gray'};
-const canManageShiftBindings=()=>activeCalendarId==='team'?isAdmin():!!data?.calendar?.canManage;
+const canManageShiftBindings=()=>!!data?.calendar?.canManage;
 const isAdmin=()=>data?.account?.role==='admin';
 const isSystemOwner=()=>isAdmin()&&data.account.owner;
 const backupCalendars=()=>data?.calendars?.filter(calendar=>calendar.canEdit)??[];
 const canManageBackups=()=>isSystemOwner()||backupCalendars().length>0;
-const canEditCalendar=()=>data?.calendar?.canEdit??isAdmin();
+const canEditCalendar=()=>data?.calendar!==null&&(data?.calendar?.canEdit??isAdmin());
 const roleName=role=>role==='admin'?'管理员':'普通用户';
 const time=s=>s.start?`${s.start}–${s.end}${s.end<s.start?'（次日）':''}`:'全天';
 const options=(items,chosen,placeholder)=>`${placeholder!==undefined?`<option value="">${placeholder}</option>`:''}${items.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?'selected':''}>${esc(x.name)}</option>`).join('')}`;
@@ -41,9 +41,9 @@ function statsInPeopleOrder(stats){const order=new Map(data.people.map((p,i)=>[p
 async function api(path,body,calendarOverride){const scope=calendarOverride??activeCalendarId;const r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Calendar-Id':scope},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok){if(r.status===401&&path!=='login')showLogin();throw Object.assign(new Error(j.error||'请求失败'),{status:r.status});}if(calendarOverride===undefined&&path!=='login'&&path!=='logout'&&scope!==activeCalendarId)throw new Error('日历已切换，请重新查看操作结果');return j;}
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
-function showLogin(){stopMyShiftsTimer();closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='team';calendarSwitchVersion++;}
-function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
-function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'team';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view=defaultCalendarView(d.account);calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
+function showLogin(){stopMyShiftsTimer();closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='';calendarSwitchVersion++;}
+function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarPicker').hidden=!data.calendar||page==='myshifts'||(settingsPages.includes(page)&&page!=='settings');$('#calendarScope').textContent=data.calendar?.kind==='private'?'私有':canEditCalendar()?'共享':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
+function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view=defaultCalendarView(d.account);calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
 async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go(page==='settings'?'settings':'calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
 function readWorkspace(){
   try{return JSON.parse(sessionStorage.getItem(workspaceKey))||{};}catch{return {};}
@@ -52,11 +52,11 @@ function saveWorkspace(){
   try{sessionStorage.setItem(workspaceKey,JSON.stringify({accountId:data.account.id,calendarId:activeCalendarId,page,selected,view,personFilter,shiftFilter}));}catch{}
 }
 function preferredCalendar(accountId){
-  try{return localStorage.getItem('calendar:'+accountId)||'team';}catch{return 'team';}
+  try{return localStorage.getItem('calendar:'+accountId)||'';}catch{return '';}
 }
 async function showApp(d,saved={}){
   const sameAccount=saved.accountId===d.account.id;
-  const preferred=sameAccount?(saved.calendarId||d.account.defaultCalendarId||'team'):(d.account.defaultCalendarId||preferredCalendar(d.account.id));
+  const preferred=sameAccount?(saved.calendarId||d.account.defaultCalendarId||''):(d.account.defaultCalendarId||preferredCalendar(d.account.id));
   if(preferred!==d.calendar?.id&&d.calendars?.some(c=>c.id===preferred)){
     try{d=await api('data',undefined,preferred);}catch(error){if(error.status!==404)throw error;}
   }
@@ -81,13 +81,13 @@ async function showApp(d,saved={}){
 }
 async function restoreWorkspace(){
   const saved=readWorkspace();
-  const calendarId=typeof saved.calendarId==='string'&&(saved.calendarId==='team'||/^[0-9a-f-]{36}$/i.test(saved.calendarId))?saved.calendarId:'team';
+  const calendarId=typeof saved.calendarId==='string'&&(saved.calendarId==='team'||/^[0-9a-f-]{36}$/i.test(saved.calendarId))?saved.calendarId:'';
   try{
     let d;
     try{d=await api('data',undefined,calendarId);}catch(error){
-      if(error.status!==404||calendarId==='team')throw error;
-      d=await api('data',undefined,'team');
-      if(saved.accountId===d.account.id){saved.calendarId='team';saved.selected=null;saved.view=null;saved.personFilter='';saved.shiftFilter='';}
+      if(error.status!==404||!calendarId)throw error;
+      d=await api('data',undefined,'');
+      if(saved.accountId===d.account.id){saved.calendarId=d.calendar?.id||'';saved.selected=null;saved.view=null;saved.personFilter='';saved.shiftFilter='';}
     }
     await showApp(d,saved);
   }catch(error){
@@ -181,6 +181,7 @@ function pageAccessError(p){
 }
 function go(p){
   closeDayDetailSheet();
+  if(data.calendar===null&&['calendar','smart','list','swaps','people','shifts'].includes(p))p='calendars';
   const accessError=pageAccessError(p);
   if(accessError){toast(accessError);return;}
   if(p!=='myshifts')stopMyShiftsTimer();
@@ -192,7 +193,7 @@ function go(p){
   const inSettings=settingsPages.includes(p);
   $('#appHeader').classList.toggle('settings-header',inSettings);
   $('#appHeader').classList.toggle('my-shifts-header',p==='myshifts');
-  $('#calendarPicker').hidden=p==='myshifts'||(inSettings&&p!=='settings');
+  $('#calendarPicker').hidden=!data.calendar||p==='myshifts'||(inSettings&&p!=='settings');
   $('#headerActions').hidden=inSettings||p==='myshifts';
   const settingsNav=$('#settingsNav');
   if(settingsNav)settingsNav.hidden=!inSettings;
@@ -250,7 +251,7 @@ function myShiftsPage(){
     refresh.disabled=true;output.setAttribute('aria-busy','true');
     const local=new Date(),query=new URLSearchParams({day:key(local),time:`${String(local.getHours()).padStart(2,'0')}:${String(local.getMinutes()).padStart(2,'0')}`});
     try{
-      const model=await api('my-shifts?'+query,undefined,'team');
+      const model=await api('my-shifts?'+query,undefined,'');
       if(!isCurrent())return;
       hasResult=true;status.hidden=true;
       if(!model.calendars.length){
@@ -1493,8 +1494,8 @@ function holidaysPage(){const y=holidayYear||new Date().getFullYear(),yearInfo=d
  if(isAdmin())$('#holidaySync').onclick=async()=>{const button=$('#holidaySync');button.disabled=true;button.textContent='同步中…';$('#holidaySyncMessage').textContent='正在请求公共节假日数据，请稍候。';try{data=await api('holidays/sync',{year:y});holidaySyncMessage=data.syncResult.message;if(page==='holidays'&&holidayYear===y)holidaysPage();toast(holidaySyncMessage);}catch(error){if(page==='holidays'&&holidayYear===y){holidaySyncMessage=error.message;holidaysPage();}else toast(error.message);}};
  document.querySelectorAll('[data-holiday-date]').forEach(b=>b.onclick=()=>{selected=b.dataset.holidayDate;month=from(selected);view='month';go('calendar');});
 }
-function calendars(){const all=data.calendars||[],defaultId=data.account.defaultCalendarId,saving=calendarPreferenceSaving===data.account.id,own=all.filter(c=>c.kind==='private'),teams=all.filter(c=>c.kind==='team'),item=c=>`<article class="calendar-card ${c.id===activeCalendarId?'current-calendar':''}"><div class="calendar-card-top"><span class="calendar-card-icon ${c.kind==='private'?'green':'blue'}">${c.kind==='private'?'▤':'▦'}</span><span class="badge ${c.kind==='private'?'green':'blue'}">${c.kind==='private'?'仅自己可见':c.canEdit?'团队共享 · 可编辑':'团队共享 · 仅查看'}</span></div><h3>${esc(c.name)}</h3><p>${c.kind==='private'?'独立的人员、班次、排班和备注，不与其他日历共享。':c.id==='team'?'所有账号都能查看的内置团队日历。':c.canManage?'由你创建，仅所选成员可访问。':'由其他成员共享给你的团队日历。'}</p>${c.createdAt?`<small>创建于 ${esc(formatTime(c.createdAt))}</small>`:''}<div class="calendar-card-actions">${c.id===activeCalendarId?'<span class="badge green">当前日历</span>':`<button class="secondary" data-open-calendar="${esc(c.id)}">打开日历</button>`}${c.id===defaultId?'<span class="badge blue">默认日历</span>':`<button type="button" class="text-button" data-default-calendar="${esc(c.id)}" aria-label="将${esc(c.name)}设为默认日历" ${saving?'disabled':''}>设为默认</button>`}${c.canManage||c.kind==='private'?`<button class="text-button" data-rename-calendar="${esc(c.id)}">重命名</button>`:''}${c.kind==='team'&&c.canManage&&isAdmin()?`<button class="text-button" data-share-calendar="${esc(c.id)}">管理共享</button>`:''}${c.canManage&&c.id!=='team'?`<button type="button" class="text-button delete-calendar" data-delete-calendar="${esc(c.id)}" aria-label="删除日历「${esc(c.name)}」" ${saving?'disabled':''}>删除日历</button>`:''}</div></article>`;
- $('#content').innerHTML=heading('我的日历','管理个人和团队日历。默认日历将在每次登录时打开。','<button class="primary" id="createCalendar">＋ 新建日历</button>')+`<div class="calendar-info"><div class="calendar-info-icon">🔒</div><div><b>日历数据相互独立</b><p>私有日历仅自己可见；自建团队日历只有创建者和选定成员可访问。</p></div></div><div class="calendar-section-title">我的私有日历 <span>${own.length}</span></div><div class="calendar-card-grid">${own.map(item).join('')}<button class="calendar-card new-calendar-card" id="newPrivateCalendar"><span>＋</span><b>创建个人日历</b><small>从空白日历开始安排自己的日程</small></button></div><div class="calendar-section-title">团队日历 <span>${teams.length}</span></div><div class="calendar-card-grid">${teams.map(item).join('')}${isAdmin()?'<button class="calendar-card new-calendar-card" id="newTeamCalendar"><span>＋</span><b>创建团队日历</b><small>选择要共享的成员及权限</small></button>':''}</div>`;
+function calendars(){const all=data.calendars||[],defaultId=data.account.defaultCalendarId,saving=calendarPreferenceSaving===data.account.id,own=all.filter(c=>c.kind==='private'),teams=all.filter(c=>c.kind==='team'),item=c=>`<article class="calendar-card ${c.id===activeCalendarId?'current-calendar':''}"><div class="calendar-card-top"><span class="calendar-card-icon ${c.kind==='private'?'green':'blue'}">${c.kind==='private'?'▤':'▦'}</span><span class="badge ${c.kind==='private'?'green':'blue'}">${c.kind==='private'?'仅自己可见':c.canEdit?'团队共享 · 可编辑':'团队共享 · 仅查看'}</span></div><h3>${esc(c.name)}</h3><p>${c.kind==='private'?'独立的人员、班次、排班和备注，不与其他日历共享。':c.canManage?'由你管理，仅所选成员可访问。':'由其他成员共享给你的团队日历。'}</p>${c.createdAt?`<small>创建于 ${esc(formatTime(c.createdAt))}</small>`:''}<div class="calendar-card-actions">${c.id===activeCalendarId?'<span class="badge green">当前日历</span>':`<button class="secondary" data-open-calendar="${esc(c.id)}">打开日历</button>`}${c.id===defaultId?'<span class="badge blue">默认日历</span>':`<button type="button" class="text-button" data-default-calendar="${esc(c.id)}" aria-label="将${esc(c.name)}设为默认日历" ${saving?'disabled':''}>设为默认</button>`}${c.canManage||c.kind==='private'?`<button class="text-button" data-rename-calendar="${esc(c.id)}">重命名</button>`:''}${c.kind==='team'&&c.canManage&&isAdmin()?`<button class="text-button" data-share-calendar="${esc(c.id)}">管理共享</button>`:''}${c.canManage?`<button type="button" class="text-button delete-calendar" data-delete-calendar="${esc(c.id)}" aria-label="删除日历「${esc(c.name)}」" ${saving?'disabled':''}>删除日历</button>`:''}</div></article>`;
+ $('#content').innerHTML=heading('我的日历',all.length?'管理个人和团队日历。默认日历将在每次登录时打开。':isAdmin()?'还没有日历。请选择下方的个人日历或团队日历开始排班。':'还没有可用日历。可以新建个人日历，或请管理员与你共享。','<button class="primary" id="createCalendar">＋ 新建日历</button>')+`<div class="calendar-info"><div class="calendar-info-icon">🔒</div><div><b>日历数据相互独立</b><p>私有日历仅自己可见；自建团队日历只有创建者和选定成员可访问。</p></div></div><div class="calendar-section-title">我的私有日历 <span>${own.length}</span></div><div class="calendar-card-grid">${own.map(item).join('')}<button class="calendar-card new-calendar-card" id="newPrivateCalendar"><span>＋</span><b>创建个人日历</b><small>从空白日历开始安排自己的日程</small></button></div><div class="calendar-section-title">团队日历 <span>${teams.length}</span></div><div class="calendar-card-grid">${teams.map(item).join('')}${isAdmin()?'<button class="calendar-card new-calendar-card" id="newTeamCalendar"><span>＋</span><b>创建团队日历</b><small>选择要共享的成员及权限</small></button>':''}</div>`;
  $('#createCalendar').onclick=$('#newPrivateCalendar').onclick=()=>calendarDialog();if(isAdmin())$('#newTeamCalendar').onclick=()=>teamCalendarDialog();document.querySelectorAll('[data-open-calendar]').forEach(b=>b.onclick=()=>switchCalendar(b.dataset.openCalendar));document.querySelectorAll('[data-rename-calendar]').forEach(b=>b.onclick=()=>calendarDialog(all.find(c=>c.id===b.dataset.renameCalendar)));
  document.querySelectorAll('[data-delete-calendar]').forEach(button=>button.onclick=()=>deleteCalendarDialog(button.dataset.deleteCalendar,button));
  document.querySelectorAll('[data-default-calendar]').forEach(button=>button.onclick=()=>setDefaultCalendar(button.dataset.defaultCalendar));document.querySelectorAll('[data-share-calendar]').forEach(b=>b.onclick=()=>teamCalendarDialog(all.find(c=>c.id===b.dataset.shareCalendar)));
@@ -1514,13 +1515,13 @@ async function deleteCalendarDialog(id,button){
      <p>将永久删除这本日历、其中的所有数据和排班规则。其他日历不受影响。</p>
      ${counts.length?`<ul class="person-delete-impact">${counts.map(([key,label])=>`<li><b>${preview.counts[key]}</b> ${label}</li>`).join('')}</ul>`:''}
      ${preview.counts.members?`<p class="clear-month-alert">${preview.counts.members} 名共享成员将失去访问权限。</p>`:''}
-     <p>相关班表绑定将解除。以它为默认日历的账号将切回团队共享日历。</p>
+     <p>相关班表绑定将解除。默认日历被删除后会切换到其他可用日历，没有日历时打开「我的日历」。</p>
      <div class="hint">删除后无法撤销。如需保留数据，请先下载备份。<button type="button" id="backupBeforeDelete" class="text-button">先备份此日历</button></div>
      <label class="calendar-self-check"><input type="checkbox" id="confirmCalendarDelete" required>我确认删除该日历及全部数据</label>
    </div>`,async()=>{
      if(!isCurrent()||!$('#confirmCalendarDelete').checked)throw Error('请重新核对要删除的日历');
      const result=await api('calendars',{action:'delete',id,confirm:true,signature:preview.signature});
-     if(result.calendar.id!==current)adoptCalendar(result);
+     if(result.calendar?.id!==current)adoptCalendar(result);
      else{data=result;updateAccountHeader();}
      return {message:'日历已删除'};
    },null,'确认删除');
@@ -1537,7 +1538,7 @@ async function setDefaultCalendar(calendarId){
  calendarPreferenceSaving=accountId;
  document.querySelectorAll('[data-default-calendar],[data-delete-calendar]').forEach(button=>button.disabled=true);
  try{
-   const result=await api('preferences',{defaultCalendarId:calendarId},'team');
+   const result=await api('preferences',{defaultCalendarId:calendarId},'');
    if(data?.account.id!==accountId)return;
    data.account.defaultCalendarId=result.defaultCalendarId;
    toast('默认日历已保存，下次登录时打开');
@@ -1565,7 +1566,7 @@ const calendarClearSections={
 
 async function clearRecoveryDialog(){
   if(!canEditCalendar())return;
-  const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';
+  const calendar=activeCalendarId,calendarName=data.calendar?.name||'暂无日历';
   let selectedPoint=null,version=0;
   modal('单月清理恢复点',`<div class="clear-month-editor">
     <p class="hint">目标日历 <b>${esc(calendarName)}</b></p>
@@ -1612,7 +1613,7 @@ async function clearRecoveryDialog(){
 
 function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
   if(!canEditCalendar())return;
-  const calendar=activeCalendarId,calendarName=data.calendar?.name||'团队共享日历';
+  const calendar=activeCalendarId,calendarName=data.calendar?.name||'暂无日历';
   let preview=null,version=0;
   modal('清除日历数据',`<div class="clear-month-editor">
     <p class="hint">操作日历 <b>${esc(calendarName)}</b></p>
@@ -1701,7 +1702,7 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
 }
 function settings(){
   const editable=canEditCalendar(),admin=isAdmin(),account=data.account;
-  const calendarName=data.calendar?.name||'团队共享日历',rosterSupported=Object.hasOwn(account,'mobileRosterLimit')&&Object.hasOwn(account,'desktopRosterLimit');
+  const calendarName=data.calendar?.name||'暂无日历',rosterSupported=Object.hasOwn(account,'mobileRosterLimit')&&Object.hasOwn(account,'desktopRosterLimit');
   $('#content').innerHTML=`<div class="page-heading"><h1>通用</h1></div>
     <div class="settings-layout">
       <section class="settings-panel" aria-labelledby="settingsAccountTitle">
@@ -1720,10 +1721,10 @@ function settings(){
         <div class="settings-identity">
           <span class="settings-avatar settings-avatar-calendar" aria-hidden="true">▦</span>
           <div class="settings-identity-text"><strong>${esc(calendarName)}</strong></div>
-          <span class="badge ${editable?'green':'gray'}">${editable?'可编辑':'只读'}</span>
+          <span class="badge ${editable?'green':'gray'}">${!data.calendar?'未选择':editable?'可编辑':'只读'}</span>
         </div>
         <div class="settings-actions">
-          <button class="secondary" id="exportAll">导出排班 CSV</button>
+          ${data.calendar?'<button class="secondary" id="exportAll">导出排班 CSV</button>':''}
           <button class="secondary" id="manageCalendars">我的日历</button>
           ${canManageShiftBindings()?'<button type="button" class="secondary" id="manageShiftBindings">绑定排班人员</button>':''}
         </div>
@@ -1755,7 +1756,7 @@ function settings(){
     if(b.password!==b.confirm)throw new Error('两次输入的密码不一致');
     data=await api('password',b);
   });
-  $('#exportAll').onclick=()=>exportCSV(scheduleRows(),'全部');
+  if($('#exportAll'))$('#exportAll').onclick=()=>exportCSV(scheduleRows(),'全部');
   $('#manageCalendars').onclick=()=>go('calendars');
   if(canManageShiftBindings())$('#manageShiftBindings').onclick=shiftBindingDialog;
   if(editable){
@@ -1769,7 +1770,7 @@ function settings(){
       const value=control.value==='all'?null:Number(control.value);
       control.disabled=true;
       try{
-        const result=await api('preferences',{[key]:value},'team');
+        const result=await api('preferences',{[key]:value},'');
         if(data?.account.id!==account.id)return;
         data.account[key]=result[key];
         toast('日历显示人数已保存');
@@ -1783,7 +1784,7 @@ function settings(){
   preference.onchange=async()=>{
     preference.disabled=true;
     try{
-      const result=await api('preferences',{defaultCalendarView:preference.value},'team');
+      const result=await api('preferences',{defaultCalendarView:preference.value},'');
       if(data?.account.id!==account.id)return;
       data.account.defaultCalendarView=result.defaultCalendarView;
       if(preference.isConnected)preference.value=result.defaultCalendarView;
@@ -1797,8 +1798,8 @@ function settings(){
 function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,recordShift(e).name,recordShift(e).start,recordShift(e).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
 const backupAreas = {
   accounts: ['登录账号', '账号、角色及登录凭据'],
-  team: ['默认团队日历', '人员、班次、排班、加班、备注及智能规则'],
-  calendars: ['附加日历', '个人和共享日历、成员权限及各自的排班']
+  team: ['原团队日历', '人员、班次、排班、加班、备注及智能规则'],
+  calendars: ['自建日历', '个人和共享日历、成员权限及各自的排班']
 };
 function validBackupSections(sections){
   return Array.isArray(sections)&&sections.length>0&&new Set(sections).size===sections.length&&sections.every(section=>Object.hasOwn(backupAreas,section));
@@ -1839,7 +1840,7 @@ async function downloadBackup(name){
 function createBackupDialog(preferredId=activeCalendarId){
   const calendars=backupCalendars();
   const initialCalendar=calendars.some(calendar=>calendar.id===preferredId)?preferredId:calendars.length===1?calendars[0].id:'';
-  const choices = Object.entries(backupAreas).map(([key,[label,description]]) =>
+  const choices = Object.entries(backupAreas).filter(([key])=>key!=='team'||calendars.some(c=>c.id==='team')).map(([key,[label,description]]) =>
     `<label class="backup-choice"><input type="checkbox" name="scope-${key}" data-backup-scope><span><strong>${label}</strong><small>${description}</small></span></label>`).join('');
   modal('创建备份',`<div class="backup-form">
     ${isSystemOwner()?'<label>备份范围<select id="backupMode"><option value="calendar">单个日历</option><option value="system">按系统模块</option></select></label>':''}
@@ -1848,7 +1849,7 @@ function createBackupDialog(preferredId=activeCalendarId){
       <p class="backup-form-note">包含该日历的人员、班次、排班、加班、备注、换班历史及智能排班规则。</p>
     </fieldset>
     ${isSystemOwner()?`<fieldset class="backup-options" id="backupSystemOptions" hidden disabled><legend>系统模块</legend>${choices}
-      <p class="backup-form-note">迁移全部附加日历时，可同时备份登录账号以保留日历归属和共享权限。</p>
+      <p class="backup-form-note">迁移全部自建日历时，可同时备份登录账号以保留日历归属和共享权限。</p>
     </fieldset>`:''}
     <label class="backup-choice"><input type="checkbox" id="backupEncrypt"><span><strong>使用密码加密</strong><small>恢复备份时需要输入此密码。</small></span></label>
     <div id="backupPasswords" class="two-col" hidden>
@@ -1859,7 +1860,7 @@ function createBackupDialog(preferredId=activeCalendarId){
     const sections=Object.keys(backupAreas).filter(key=>fields['scope-'+key]==='on');
     if(fields.password!==fields.confirm)throw new Error('两次输入的密码不一致');
     const scope=fields.calendarId?{calendarId:fields.calendarId}:{sections};
-    const {name}=await api('backups/create',{...scope,password:fields.password??''},'team');
+    const {name}=await api('backups/create',{...scope,password:fields.password??''},'');
     if(typeof name!=='string'||!name)throw new Error('服务器未返回备份文件名');
     backupPage=1;
     downloadBackup(name).catch(()=>toast('备份已保存，可在历史备份中重试下载'));
@@ -1867,6 +1868,7 @@ function createBackupDialog(preferredId=activeCalendarId){
   const optionsInputs=$('#modalBody').querySelectorAll('[data-backup-scope]');
   const encryption=$('#backupEncrypt'),passwords=$('#backupPasswords'),submit=$('#modalForm [type=submit]');
   const mode=$('#backupMode'),calendarOptions=$('#backupCalendarOptions'),systemOptions=$('#backupSystemOptions'),calendar=$('#backupCalendar');
+  if(mode&&!calendars.length)mode.value='system';
   function update(){
     const single=!mode||mode.value==='calendar';
     calendarOptions.hidden=calendarOptions.disabled=!single;
@@ -1894,7 +1896,7 @@ function restoreBackupDialog(record=null){
     <label class="backup-choice backup-confirm"><input type="checkbox" name="confirm" required><span><strong>确认覆盖所列数据</strong><small id="backupRestoreNotice"></small></span></label>
   </div>`,async fields=>{
     if(!record&&!importedFile)throw new Error('请先选择有效的班序备份文件');
-    const result=await api('backups/restore',{name:record?.name,file:importedFile,targetCalendarId:fields.targetCalendarId,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'team');
+    const result=await api('backups/restore',{name:record?.name,file:importedFile,targetCalendarId:fields.targetCalendarId,password:fields.password??'',currentPassword:fields.currentPassword,confirm:fields.confirm==='on'},'');
     if(!result.calendarData)showLogin();
     else if(result.calendarData.calendar.id===activeCalendarId)adoptCalendar(result.calendarData);
   },null,'确认恢复');
@@ -1956,14 +1958,14 @@ function backupRetentionDialog(retentionDays){
     <label>服务器备份保留天数<input type="number" name="retentionDays" min="0" max="3650" step="1" value="${retentionDays}" required></label>
     <p class="hint">服务器每小时检查并清理超期备份。填 0 表示长期保留。已经下载的文件仍保存在本地。</p>
   </div>`,async fields=>{
-    await api('backups/settings',{retentionDays:Number(fields.retentionDays)},'team');
+    await api('backups/settings',{retentionDays:Number(fields.retentionDays)},'');
   },null,'保存设置');
 }
 
 async function loadBackupHistory(history){
   history.innerHTML='<div class="backup-empty" role="status">正在加载备份…</div>';
   try {
-    const result=await api('backups?page='+backupPage,undefined,'team');
+    const result=await api('backups?page='+backupPage,undefined,'');
     if(!history.isConnected||!data)return;
     if(!Array.isArray(result.files))throw new Error('无法读取备份列表');
     backupPage=Number.isInteger(result.page)?result.page:1;
@@ -2015,7 +2017,7 @@ function backups(){
     ${available?'<section id="backupHistory" class="backup-history" aria-label="历史备份"></section>':
       `<section class="settings-panel settings-split" aria-labelledby="backupAvailabilityTitle">
         <div><h2 id="backupAvailabilityTitle">没有可编辑的日历</h2>
-          <p id="backupAvailability">当前可访问的日历均为只读。你可以新建个人日历，或请共享日历的创建者授予编辑权限。</p></div>
+          <p id="backupAvailability">你可以新建个人日历，或请共享日历的创建者授予编辑权限。</p></div>
         <button class="secondary" id="newCalendarForBackup">新建个人日历</button>
       </section>`}
   </div>`;
@@ -2045,7 +2047,7 @@ async function loadAuditHistory(history){
     const query=new URLSearchParams();
     if(auditDay)query.set('day',auditDay);
     if(auditCursors.length)query.set('before',auditCursors.at(-1));
-    const result=await api('audit?'+query,undefined,'team');
+    const result=await api('audit?'+query,undefined,'');
     if(!history.isConnected||!data)return;
     auditDay=result.day;
     const dates=[...new Set([result.day,...result.dates])].sort().reverse();

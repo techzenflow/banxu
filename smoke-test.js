@@ -11,6 +11,7 @@ assert.deepEqual(countCrossShifts([WHITE,REST,NIGHT,REST,NIGHT]),[2]);
 assert.deepEqual(countCrossShifts([WHITE,WHITE,REST,NIGHT,NIGHT]),[]);
 assert.deepEqual(countCrossShifts([WHITE,WHITE],[WHITE,NIGHT,REST]),[0]);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shift-calendar-test-'));
+require('./test/legacy-schedule')(dir,'TestPassword123');
 const port=30471;
 const oldProcess=spawnSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'});
 assert.equal(oldProcess.status,0);
@@ -423,6 +424,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const ownerCookie=cookie;const ownerData=(await request('data')).body,owner=ownerData.account;assert.equal(owner.role,'admin');assert.equal(owner.owner,true);assert.equal(ownerData.accounts.length,1);assert.equal('password' in owner,false);assert.equal('salt' in owner,false);
     const viewerCreate=await request('accounts',{action:'create',username:'viewer01',name:'查看员',role:'viewer',password:'Viewer@123'});assert.equal(viewerCreate.status,200);const viewer=viewerCreate.body.accounts.find(a=>a.username==='viewer01');assert.ok(viewer);assert.equal('password' in viewer,false);assert.equal((await request('accounts',{action:'create',username:'VIEWER01',role:'viewer',password:'Duplicate123'})).status,409);assert.equal((await request('accounts',{action:'create',username:'invalid',role:'viewer',password:'123'})).status,400);
     const schedulerCreate=await request('accounts',{action:'create',username:'scheduler',name:'排班负责人',role:'admin',password:'Scheduler@123'});assert.equal(schedulerCreate.status,200);const scheduler=schedulerCreate.body.accounts.find(a=>a.username==='scheduler');assert.ok(scheduler);
+    assert.equal((await request('calendars',{action:'share',id:'team',name:'团队共享日历',members:[{accountId:viewer.id,role:'view'},{accountId:scheduler.id,role:'edit'}]})).status,200);
     cookie='';const viewerLogin=await request('login',{username:'viewer01',password:'Viewer@123'});assert.equal(viewerLogin.status,200);assert.equal(viewerLogin.body.account.role,'viewer');assert.equal('accounts' in viewerLogin.body,false);assert.ok(viewerLogin.body.entries.length);const viewerCookie=cookie;
     assert.equal(viewerLogin.body.smartExclusions.length,0);assert.equal('exclusions' in viewerLogin.body.smartMonths['2034-09'],false);
     assert.equal(viewerLogin.body.account.defaultCalendarView,'month');
