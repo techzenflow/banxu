@@ -454,6 +454,57 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.deepEqual(personal.body.holidays,login.body.holidays);assert.equal((await request('holidays/sync',{year:2027},personalId)).status,403);
     const secondCalendar=await request('calendars',{action:'create',name:'项目日历',includeSelf:false},personalId);assert.equal(secondCalendar.status,200);const projectId=secondCalendar.body.calendar.id;assert.equal(secondCalendar.body.people.length,0);assert.equal(secondCalendar.body.calendars.length,3);assert.equal((await request('calendars',{action:'create',name:'个人值班',id:personalId})).status,409);
     const personalEntry=await request('entry',{date:'2034-07-01',personId:personal.body.people[0].id,shiftId:personal.body.shifts[0].id,note:'个人日历独立备注'},personalId);assert.equal(personalEntry.status,200);assert.equal(personalEntry.body.entries.length,1);const personalNote=await request('note',{date:'2034-07-01',note:'私有日期事项'},personalId);assert.equal(personalNote.status,200);assert.equal(personalNote.body.notes['2034-07-01'],'私有日期事项');assert.equal((await request('data',undefined,projectId)).body.entries.length,0);assert.equal((await request('data')).body.entries.length,teamCount);assert.equal((await request('data')).body.notes['2034-07-01'],undefined);assert.equal((await request('accounts',{},personalId)).status,403);
+    const extraWork={action:'save',personId:personal.body.people[0].id,date:'2034-07-01',start:'21:00',end:'01:30',note:'周末值守'};
+    const overtimeRequest=body=>request('overtime',body,personalId);
+    assert.equal((await request('overtime',extraWork)).status,403);
+    for(const invalid of [{date:'2034-02-30'},{start:'25:00'},{end:'21:00'},{personId:'missing'}]){
+      assert.equal((await overtimeRequest({...extraWork,...invalid})).status,400);
+    }
+    const addedWork=await overtimeRequest(extraWork);
+    assert.equal(addedWork.status,200);
+    assert.deepEqual(addedWork.body.entries,personalEntry.body.entries);
+    assert.deepEqual(addedWork.body.swaps,[]);
+    assert.equal((await overtimeRequest(extraWork)).status,409);
+    assert.equal((await overtimeRequest({...extraWork,date:'2034-07-02',start:'01:00',end:'03:00'})).status,409);
+    const workId=addedWork.body.overtime[0].id;
+    const editedWork=await overtimeRequest({...extraWork,id:workId,note:'周末加班'});
+    assert.equal(editedWork.body.overtime.length,1);
+    assert.equal(editedWork.body.overtime[0].note,'周末加班');
+    assert.deepEqual((await request('data',undefined,projectId)).body.overtime,[]);
+    context.overtimeFixture=editedWork.body;
+    const extraUI=vm.runInContext(`(()=>{
+      const before={data,view,month,selected,personFilter,shiftFilter};
+      data=overtimeFixture;view='month';selected='2034-07-01';month=from(selected);personFilter='';shiftFilter='';
+      calendar();
+      const result={month:$('#content').innerHTML,detail:$('#detail').innerHTML,print:calendarPrintMarkup(),matrix:calendarMatrix('2034-07')};
+      data={...data,calendar:{...data.calendar,canEdit:false}};detail();result.reader=$('#detail').innerHTML;
+      ({data,view,month,selected,personFilter,shiftFilter}=before);
+      return result;
+    })()`,context);
+    assert.match(extraUI.detail,/登记加班/);
+    assert.match(extraUI.detail,/4 小时 30 分钟/);
+    assert.match(extraUI.detail,/周末加班/);
+    assert.doesNotMatch(extraUI.reader,/登记加班/);
+    assert.match(extraUI.month,/data-overtime=/);
+    assert.match(extraUI.matrix,/data-overtime=/);
+    assert.match(extraUI.print,/加班/);
+    assert.match(extraUI.detail,/day-distance/);
+    assert.equal(vm.runInContext("dayDistance('2028-03-01','2028-02-28')",context),'还有 2 天');
+    assert.equal(vm.runInContext("dayDistance('2026-12-31','2027-01-01')",context),'1 天前');
+    assert.equal(vm.runInContext("dayDistance('2026-12-07','2026-12-07')",context),'今天');
+    const cleanup={scope:'month',month:'2034-07',sections:['overtime']};
+    const previewWork=await request('demo-clear',{...cleanup,action:'preview'},personalId);
+    assert.equal(previewWork.body.overtime,1);
+    const clearedWork=await request('demo-clear',{...cleanup,action:'clear',confirm:true,signature:previewWork.body.signature},personalId);
+    assert.deepEqual(clearedWork.body.overtime,[]);
+    assert.deepEqual(clearedWork.body.entries,personalEntry.body.entries);
+    const recoverWork=body=>request('calendar-clear-recovery',body,personalId);
+    const pointId=(await recoverWork({action:'list'})).body.points[0].id;
+    const conflictingWork=await overtimeRequest(extraWork);
+    assert.ok((await recoverWork({action:'preview',id:pointId})).body.problems.length);
+    assert.equal((await overtimeRequest({action:'delete',id:conflictingWork.body.overtime[0].id})).status,200);
+    const workSignature=(await recoverWork({action:'preview',id:pointId})).body.signature;
+    assert.deepEqual((await recoverWork({action:'restore',id:pointId,signature:workSignature,confirm:true})).body.overtime,editedWork.body.overtime);
     const viewerBackup=await request('backups/create',{calendarId:personalId});
     assert.equal(viewerBackup.status,200);
     const viewerHistory=await request('backups');
@@ -463,6 +514,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     assert.equal(viewerHistory.body.files[0].calendar.id,personalId);
     const viewerFile=await request('backups/download?name='+viewerBackup.body.name);
     assert.equal(viewerFile.status,200);
+    assert.deepEqual(viewerFile.body.data.overtime,editedWork.body.overtime);
     assert.equal(viewerFile.body.data.notes['2034-07-01'],'私有日期事项');
     assert.equal('accounts' in viewerFile.body.data,false);
     assert.match(viewerFile.body.signature,/^[a-f0-9]{64}$/);
@@ -474,6 +526,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
       const restored=await request('backups/restore',{...restoreViewer,...source});
       assert.equal(restored.status,200,JSON.stringify(restored.body));
       assert.equal(restored.body.calendarData.notes['2034-07-01'],'私有日期事项');
+      assert.deepEqual(restored.body.calendarData.overtime,editedWork.body.overtime);
       assert.equal((await request('data',undefined,personalId)).status,200);
     }
     const renamed=await request('calendars',{action:'rename',id:personalId,name:'自己的排班'},projectId);assert.equal(renamed.status,200);assert.equal(renamed.body.calendar.id,projectId);assert.equal(renamed.body.calendars.find(c=>c.id===personalId).name,'自己的排班');
@@ -718,7 +771,9 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const calendarsBeforeRemoval=JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8')).calendars;
     const record=beforeRemoval.people.find(item=>item.id===removedId);
     assert.equal((await request('person',{action:'delete',id:removedId})).status,409);
+    assert.equal((await request('overtime',{...extraWork,personId:removedId})).status,200);
     const removalPreview=await request('person',{action:'delete-preview',id:removedId});
+    assert.equal(removalPreview.body.counts.overtime,1);
     assert.equal(removalPreview.status,200);
     assert.ok(removalPreview.body.counts.entries>0&&removalPreview.body.counts.smartMonths>0);
     const force={action:'force-delete',id:removedId,signature:removalPreview.body.signature,confirm:true};
@@ -728,6 +783,7 @@ async function request(route,body,calendarId='team'){const r=await fetch(`http:/
     const refreshedRemoval=await request('person',{action:'delete-preview',id:removedId});
     const removedPerson=await request('person',{...force,signature:refreshedRemoval.body.signature});
     assert.equal(removedPerson.status,200);
+    assert.deepEqual(removedPerson.body.overtime,[]);
     assert.deepEqual(removedPerson.body.people,beforeRemoval.people.filter(person=>person.id!==removedId));
     assert.deepEqual(removedPerson.body.entries,beforeRemoval.entries.filter(entry=>entry.personId!==removedId));
     assert.deepEqual(removedPerson.body.notes,beforeRemoval.notes);

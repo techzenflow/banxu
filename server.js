@@ -104,10 +104,11 @@ function accountInfo(a){return {id:a.id,username:a.username,name:a.name,role:a.r
 function currentAccount(t){const session=sessions.get(t);if(!session||session.expires<Date.now()){sessions.delete(t);return null;}const account=db.accounts.find(a=>a.id===session.accountId&&a.active);if(!account)sessions.delete(t);return account||null;}
 function revokeSessions(accountId,except){for(const [k,session] of sessions)if(session.accountId===accountId&&k!==except)sessions.delete(k);}
 const TEAM_CALENDAR='team';
-function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(work.smartRestGroups.some(g=>g.personIds.includes(personId)))return '仍有不可同时轮休规则';if(work.smartFollowGroups.some(g=>g.leaderId===personId||g.followerIds.includes(personId)))return '仍有跟班规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
+function personRemovalReason(work,personId){if(work.entries.some(e=>e.personId===personId))return '仍有排班记录';if(work.overtime.some(e=>e.personId===personId))return '仍有加班记录';if(work.smartRoster.includes(personId))return '属于固定智能排班名单';if(work.smartExclusions.some(r=>r.personId===personId))return '仍有班次排除规则';if(work.smartRestGroups.some(g=>g.personIds.includes(personId)))return '仍有不可同时轮休规则';if(work.smartFollowGroups.some(g=>g.leaderId===personId||g.followerIds.includes(personId)))return '仍有跟班规则';if(Object.values(work.smartMonths).some(m=>m.roster?.includes(personId)))return '仍有已发布智能排班记录';if((work.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===personId)))return '仍有换班历史';return '';}
 function personDeletionImpact(work,personId){
   return {
     entries:work.entries.filter(entry=>entry.personId===personId),
+    overtime:work.overtime.filter(entry=>entry.personId===personId),
     roster:work.smartRoster.filter(id=>id===personId),
     exclusions:work.smartExclusions.filter(rule=>rule.personId===personId),
     restGroups:work.smartRestGroups.filter(group=>group.personIds.includes(personId)),
@@ -125,6 +126,7 @@ function removePersonSchedule(work,personId,impact){
     return records.filter(item=>!removed.has(item.id));
   };
   work.entries=removeRecords(work.entries,impact.entries);
+  work.overtime=removeRecords(work.overtime,impact.overtime);
   work.smartRoster=keepOthers(work.smartRoster);
   work.smartExclusions=removeRecords(work.smartExclusions,impact.exclusions);
   work.smartRestGroups=work.smartRestGroups.map(group=>({...group,personIds:keepOthers(group.personIds)})).filter(group=>group.personIds.length>=2);
@@ -544,6 +546,23 @@ const server=http.createServer(async(req,res)=>{
       const metadata={month:plan.month,mode:plan.mode||'rotation',roster:plan.roster,...(plan.mode==='weekend'?{weekends:plan.weekends,startAnchor:plan.startAnchor}:{whiteGroup:plan.whiteGroup,nightGroup:plan.nightGroup,handover:plan.handover}),roleShiftIds:Object.fromEntries(Object.entries(plan.roleShifts).map(([role,s])=>[role,s.id])),createdAt:new Date().toISOString(),summary:plan.summary,exclusions:plan.exclusions,...(plan.mode==='weekend'?{}:{restGroups:plan.restGroups||[],followGroups:plan.followGroups||[],followReport:plan.followReport})};
       const next={...work,smartRoster:plan.mode==='weekend'?work.smartRoster:plan.roster,smartMonths:{...work.smartMonths,[plan.month]:metadata},shifts:[...work.shifts,...plan.newShifts],entries:[...work.entries.filter(e=>!chosen.has(e.personId)||!e.date.startsWith(plan.month+'-')),...generated]};
       saveScope(scope,next);return json(res,200,publicData(account,calendarId));
+    }else if(p==='/api/overtime'){
+      const existing=work.overtime.find(item=>item.id===b.id);
+      if((b.id!==undefined||b.action==='delete')&&!existing)return json(res,404,{error:'加班记录不存在或已删除'});
+      if(b.action==='delete'){
+        work.overtime=work.overtime.filter(item=>item!==existing);
+      }else if(b.action==='save'){
+        if(!validDate(b.date)||!work.people.some(person=>person.id===b.personId))return json(res,400,{error:'请选择有效的加班日期和人员'});
+        if(![b.start,b.end].every(value=>typeof value==='string'&&myShifts.clock.test(value))||b.start===b.end){
+          return json(res,400,{error:'请输入有效的加班起止时间，开始和结束时间不能相同'});
+        }
+        const item={id:existing?.id??id(),date:b.date,personId:b.personId,start:b.start,end:b.end,note:clean(b.note,1000)};
+        const others=work.overtime.filter(e=>e!==existing);
+        if(require('./overtime').overlaps([...others.filter(e=>e.personId===item.personId),item])){
+          return json(res,409,{error:'该人员在此时段已有加班记录，请检查起止时间'});
+        }
+        work.overtime=[...others,item];
+      }else return json(res,400,{error:'不支持的加班操作'});
     }else if(p==='/api/entry'){
       if(b.action==='delete'){
         work.entries=work.entries.filter(e=>e.id!==b.id);

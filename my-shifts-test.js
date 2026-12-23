@@ -24,6 +24,12 @@ const teamSchedule={
   smartMonths:{'2026-12':{roster:['p1'],roleShiftIds:{rest:'custom'}}}
 };
 const team={id:'team',name:'团队共享日历',data:teamSchedule,person};
+const withOvertime={...team,data:{...teamSchedule,overtime:[
+  {date:'2026-12-12',personId:'p1',start:'22:00',end:'01:00'},
+  {date:'2026-12-12',personId:'p2',start:'18:00',end:'21:00'}
+]}};
+assert.deepEqual(summarize([withOvertime],'2026-12-12','16:00').next.map(s=>s.shift),['加班']);
+assert.equal(summarize([withOvertime],'2026-12-13','00:30').today[0].ongoing,true);
 const at=(time,date=day)=>summarize([team],date,time);
 assert.deepEqual(at('07:59').today.map(e=>[e.shift,e.overnight,e.ongoing]),[['夜班',true,true],['早班',false,false]]);
 assert.deepEqual(at('08:00').today.map(e=>e.ongoing),[false,true]);

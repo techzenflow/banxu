@@ -66,7 +66,7 @@ async function showApp(d,saved={}){
     if(date&&Number.isFinite(date.getTime())&&key(date)===saved.selected){selected=saved.selected;month=date;}
     if(validCalendarView(saved.view))view=saved.view;
     if(data.people.some(p=>p.id===saved.personFilter))personFilter=saved.personFilter;
-    if(data.shifts.some(s=>s.id===saved.shiftFilter))shiftFilter=saved.shiftFilter;
+    if(scheduleShifts().some(s=>s.id===saved.shiftFilter))shiftFilter=saved.shiftFilter;
   }
   const target=sameAccount&&Object.hasOwn(pageTitles,saved.page)&&!pageAccessError(saved.page)?saved.page:'calendar';
   page='calendar';
@@ -146,7 +146,7 @@ function focusCalendarDay(){
 }
 function openDayDetailSheet(){
  const dialog=$('#dayDetailDialog'),panel=$('.calendar-page #detail');
- if(!mobileLayout?.matches||!dialog||dialog.open||!panel)return;
+ if((!mobileLayout?.matches&&view!=='matrix')||!dialog||dialog.open||!panel)return;
  dayDetailPlacement={panel,home:panel.parentElement};
  $('#dayDetailSlot').append(panel);
  dialog.showModal();
@@ -323,8 +323,31 @@ async function shiftBindingDialog(){
 }
 function heading(title,desc,action=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;}
 function card(label,num,sub,icon,color){return `<div class="card"><div><div class="label">${label}</div><strong>${num}</strong><div class="sub">${sub}</div></div><div class="stat-icon ${color}">${icon}</div></div>`;}
+// Only display, print and export combine these rows. Scheduling and swaps use data.entries.
+const overtimeShift={id:'@overtime',name:'加班',color:'orange'};
+const scheduleShifts=()=>data.overtime?.length?[...data.shifts,overtimeShift]:data.shifts;
+const scheduleRows=()=>data.overtime?.length?[...data.entries,...data.overtime.map(e=>({...e,shiftId:overtimeShift.id}))]:data.entries;
+const isOvertime=e=>e.shiftId===overtimeShift.id;
+const recordShift=e=>isOvertime(e)?{...overtimeShift,start:e.start,end:e.end}:shift(e.shiftId);
+const rowTarget=e=>`data-${isOvertime(e)?'overtime':'entry'}="${esc(e.id)}"`;
+function dayDistance(date,base=key(new Date())){
+  const days=(Date.parse(date)-Date.parse(base))/86400000;
+  return days===0?'今天':days>0?`还有 ${days} 天`:`${-days} 天前`;
+}
+function overtimeDuration({start,end}){
+  if(!start||!end||start===end)return '';
+  const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+  const duration=(minutes(end)-minutes(start)+1440)%1440;
+  return [duration>=60?Math.floor(duration/60)+' 小时':'',duration%60?duration%60+' 分钟':''].filter(Boolean).join(' ');
+}
 const matches=e=>(!personFilter||e.personId===personFilter)&&(!shiftFilter||e.shiftId===shiftFilter);
-const byShiftOrder=(a,b)=>data.shifts.findIndex(s=>s.id===a.shiftId)-data.shifts.findIndex(s=>s.id===b.shiftId);
+function byShiftOrder(a,b){
+  if(isOvertime(a)||isOvertime(b)){
+    if(isOvertime(a)&&isOvertime(b))return (a.start||'').localeCompare(b.start||'');
+    return isOvertime(a)?-1:1;
+  }
+  return data.shifts.findIndex(s=>s.id===a.shiftId)-data.shifts.findIndex(s=>s.id===b.shiftId);
+}
 const HOLIDAY_TYPES={legal:{mark:'节',label:'法定节假日'},holiday:{mark:'休',label:'放假／调休'},work:{mark:'班',label:'调休补班'}};
 function holidayInfo(date){return data.holidays?.[date]||null;}
 function holidayMarker(date,showName=true){const h=holidayInfo(date),type=h&&HOLIDAY_TYPES[h.type];if(!type)return '';return `<span class="holiday-marker holiday-${h.type}" title="${esc(h.name+' · '+type.label)}"><b aria-label="${type.label}">${type.mark}</b>${showName?`<span>${esc(h.name)}</span>`:''}</span>`;}
@@ -333,6 +356,7 @@ function holidayDetail(date){const h=holidayInfo(date),type=h&&HOLIDAY_TYPES[h.t
 const swapIndexes=new WeakMap();
 const slotKey=e=>JSON.stringify([e.id,e.date,e.shiftId]);
 function swapHistory(e){
+  if(isOvertime(e))return [];
   const swaps=data.swaps;if(!swaps?.length)return [];
   let index=swapIndexes.get(swaps);
   // Fetching data after a change gives a new swaps array, and therefore a new index.
@@ -359,9 +383,9 @@ function swapSourceName(record){return record.before?.[0]?.personName||'';}
 function swapSourceText(record){const name=swapSourceName(record);return name?`发起方：${name}`:'';}
 function swapMark(){return '<span class="swap-mark" aria-label="已换班">⇄</span>';}
 function calendarChip(e,compact=false){
-  const p=person(e.personId),s=shift(e.shiftId),change=latestSwap(e),label=`${p.name} · ${s.name}`;
-  const hint=[label,change?'点击查看换班详情':e.note?'点击查看备注':''].filter(Boolean).join(' · ');
-  return `<button class="chip ${s.color}${compact?' smart-name-chip':''}" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} title="${esc(hint)}"><span class="chip-name">${esc(compact?p.name:label)}</span>${change?swapMark():''}</button>`;
+  const p=person(e.personId),s=recordShift(e),change=latestSwap(e),label=`${p.name} · ${s.name}`;
+  const hint=[label,isOvertime(e)?time(s):'',change?'点击查看换班详情':e.note?'点击查看备注':''].filter(Boolean).join(' · ');
+  return `<button class="chip ${s.color}${compact?' smart-name-chip':''}" ${rowTarget(e)} ${change?'data-view-swap="true"':''} title="${esc(hint)}"><span class="chip-name">${esc(compact?p.name:label)}</span>${change?swapMark():''}</button>`;
 }
 const defaultMobileRosterLimit=3;
 const mobileRosterLimits=[1,2,3,4,5];
@@ -383,7 +407,7 @@ function calendarDayGroups(date,entries,limit=null){
  for(const entry of entries){if(!groups.has(entry.shiftId))groups.set(entry.shiftId,[]);groups.get(entry.shiftId).push(entry);}
  const cap=limit!==null?visibleRosterPeople(entries,limit):null;
  const roleNames={'白班':'white','夜班':'night','休息':'rest','正常班':'work','周末值班':'duty'};
- return [...groups].sort(([a],[b])=>byShiftOrder({shiftId:a},{shiftId:b})).map(([id,group])=>{const visible=cap?group.filter(entry=>cap.shown.has(entry.personId)):group;if(!visible.length)return '';const s=shift(id),roles=Object.keys(shiftIds).filter(r=>shiftIds[r]===id);const role=roles.length>1&&roles.includes('work')&&roles.includes('duty')?(isWeekend?'duty':'work'):roles[0]||s.rotationRole||roleNames[s.name]||'';return `<div class="smart-day-group${role?' role-'+esc(role):''} ${esc(s.color||'gray')}"><div class="smart-day-head"><b>${esc(s.name)}</b><span>${group.length}人</span></div><div class="smart-day-names">${visible.map(e=>calendarChip(e,true)).join('')}</div></div>`;}).join('')+(cap?.more?'<div class="desktop-day-more" title="点击日期查看完整排班">+'+cap.more+' 人</div>':'');
+ return [...groups].sort(([a],[b])=>byShiftOrder({shiftId:a},{shiftId:b})).map(([id,group])=>{const visible=cap?group.filter(entry=>cap.shown.has(entry.personId)):group;if(!visible.length)return '';const s=id===overtimeShift.id?overtimeShift:shift(id),roles=Object.keys(shiftIds).filter(r=>shiftIds[r]===id);const role=roles.length>1&&roles.includes('work')&&roles.includes('duty')?(isWeekend?'duty':'work'):roles[0]||s.rotationRole||roleNames[s.name]||'';return `<div class="smart-day-group${role?' role-'+esc(role):''} ${esc(s.color||'gray')}"><div class="smart-day-head"><b>${esc(s.name)}</b><span>${group.length}${id===overtimeShift.id?'次':'人'}</span></div><div class="smart-day-names">${visible.map(e=>calendarChip(e,true)).join('')}</div></div>`;}).join('')+(cap?.more?'<div class="desktop-day-more" title="点击日期查看完整排班">+'+cap.more+' 人</div>':'');
 }
 function swapTimeline(history){
   if(history.length<2)return '';
@@ -487,26 +511,27 @@ function personSwapComparison(changes,date){
   </div>`).join('')}</div>`;
 }
 function calendarMatrix(prefix,printing=false,swapPairs=swapPairsByDate(data.swaps||[]),personChanges=personSwapChanges(data.swaps||[],personFilter,shiftFilter)){
- const count=new Date(Number(prefix.slice(0,4)),Number(prefix.slice(5)),0).getDate(),dates=Array.from({length:count},(_,i)=>prefix+'-'+String(i+1).padStart(2,'0')),people=data.people.filter(p=>!personFilter||p.id===personFilter),shifts=data.shifts.filter(s=>!shiftFilter||s.id===shiftFilter),entries=data.entries.filter(e=>e.date.startsWith(prefix+'-')&&matches(e)),slots=new Map(),totals=new Map();
+ const count=new Date(Number(prefix.slice(0,4)),Number(prefix.slice(5)),0).getDate(),dates=Array.from({length:count},(_,i)=>prefix+'-'+String(i+1).padStart(2,'0')),people=data.people.filter(p=>!personFilter||p.id===personFilter),shifts=scheduleShifts().filter(s=>!shiftFilter||s.id===shiftFilter),entries=scheduleRows().filter(e=>e.date.startsWith(prefix+'-')&&matches(e)),slots=new Map(),totals=new Map();
  for(const e of entries){const k=e.personId+'|'+e.date;if(!slots.has(k))slots.set(k,[]);slots.get(k).push(e);const t=e.date+'|'+e.shiftId;totals.set(t,(totals.get(t)||0)+1);}
- const labels={'正常班':'上','周末值班':'值','白班':'白','夜班':'夜','休息':'休','早班':'早','中班':'中','晚班':'晚'},abbr=s=>labels[s.name]||s.name;
- const cell=e=>{const s=shift(e.shiftId),changed=latestSwap(e),label=esc(abbr(s)),hint=esc(e.date+' · '+person(e.personId).name+' · '+s.name+(e.note?' · '+e.note:''));return printing?`<span class="matrix-shift ${esc(s.color)}">${label}${changed?' ⇄':''}${e.note?' ◆':''}</span>`:`<button class="matrix-shift ${esc(s.color)}" data-entry="${esc(e.id)}" ${changed?'data-view-swap="true"':''} title="${hint}">${label}${changed?swapMark():''}${e.note?'<span class="matrix-note">◆</span>':''}</button>`;};
- const rows=people.map(p=>{const counts=new Map();let attendance=0;const cells=dates.map(date=>{const list=(slots.get(p.id+'|'+date)||[]).sort(byShiftOrder);if(list.some(e=>shift(e.shiftId).start))attendance++;for(const e of list)counts.set(e.shiftId,(counts.get(e.shiftId)||0)+1);return `<td class="matrix-date${date===today?' matrix-today':''}">${list.length?list.map(cell).join(''):'<span class="matrix-blank">—</span>'}${!printing?personSwapComparison(personChanges.get(date),date):''}</td>`;}).join('');return `<tr><th scope="row" class="sticky-name">${esc(p.name)}</th>${cells}${shifts.map(s=>`<td class="matrix-count">${counts.get(s.id)||0}</td>`).join('')}<td class="matrix-count matrix-attendance">${attendance}</td></tr>`;}).join('');
- const foot=shifts.map(s=>`<tr class="matrix-total"><th scope="row" class="sticky-name">${esc(s.name)}人数</th>${dates.map(date=>`<td>${totals.get(date+'|'+s.id)||0}</td>`).join('')}${shifts.map(t=>`<td>${t.id===s.id?entries.filter(e=>e.shiftId===s.id).length:'—'}</td>`).join('')}<td class="matrix-count">—</td></tr>`).join('');
- return `<div class="calendar-matrix-wrap"><table class="calendar-matrix" aria-label="月度人员排班表"><thead><tr><th class="sticky-name" scope="col">人员 / 日期</th>${dates.map((date,i)=>`<th scope="col" class="${[0,6].includes(from(date).getDay())?'matrix-weekend':''}">${i+1}<small>${'日一二三四五六'[from(date).getDay()]}</small>${holidayMarker(date,false)}${printing?'':daySwapBadge(swapPairs.get(date),date,true)}${data.notes[date]?'<span class="matrix-note" title="有日期备注">◆</span>':''}</th>`).join('')}${shifts.map(s=>`<th class="matrix-count" scope="col">${esc(s.name)}</th>`).join('')}<th class="matrix-count matrix-attendance" scope="col">出勤</th></tr></thead><tbody>${rows||`<tr><td colspan="${dates.length+shifts.length+2}" class="empty">暂无人员</td></tr>`}${foot}</tbody></table></div>`;
+ const labels={'加班':'加','正常班':'上','周末值班':'值','白班':'白','夜班':'夜','休息':'休','早班':'早','中班':'中','晚班':'晚'},abbr=s=>labels[s.name]||s.name;
+ const cell=e=>{const s=recordShift(e),changed=latestSwap(e),label=esc(abbr(s)),hint=esc(e.date+' · '+person(e.personId).name+' · '+s.name+(isOvertime(e)?' '+time(s):'')+(e.note?' · '+e.note:''));return printing?`<span class="matrix-shift ${esc(s.color)}">${label}${changed?' ⇄':''}${e.note?' ◆':''}</span>`:`<button class="matrix-shift ${esc(s.color)}" ${rowTarget(e)} ${changed?'data-view-swap="true"':''} title="${hint}">${label}${changed?swapMark():''}${e.note?'<span class="matrix-note">◆</span>':''}</button>`;};
+ const rows=people.map(p=>{const counts=new Map();let attendance=0;const cells=dates.map(date=>{const list=(slots.get(p.id+'|'+date)||[]).sort(byShiftOrder);if(list.some(e=>recordShift(e).start))attendance++;for(const e of list)counts.set(e.shiftId,(counts.get(e.shiftId)||0)+1);return `<td class="matrix-date${date===today?' matrix-today':''}">${list.length?list.map(cell).join(''):'<span class="matrix-blank">—</span>'}${!printing?personSwapComparison(personChanges.get(date),date):''}</td>`;}).join('');return `<tr><th scope="row" class="sticky-name">${esc(p.name)}</th>${cells}${shifts.map(s=>`<td class="matrix-count">${counts.get(s.id)||0}</td>`).join('')}<td class="matrix-count matrix-attendance">${attendance}</td></tr>`;}).join('');
+ const foot=shifts.map(s=>`<tr class="matrix-total"><th scope="row" class="sticky-name">${esc(s.name)}${s===overtimeShift?'次数':'人数'}</th>${dates.map(date=>`<td>${totals.get(date+'|'+s.id)||0}</td>`).join('')}${shifts.map(t=>`<td>${t.id===s.id?entries.filter(e=>e.shiftId===s.id).length:'—'}</td>`).join('')}<td class="matrix-count">—</td></tr>`).join('');
+ return `<div class="calendar-matrix-wrap"><table class="calendar-matrix" aria-label="月度人员排班表"><thead><tr><th class="sticky-name" scope="col">人员 / 日期</th>${dates.map((date,i)=>`<th scope="col" class="${[0,6].includes(from(date).getDay())?'matrix-weekend':''}">${printing?i+1:`<button class="matrix-day" data-day="${date}" title="${date} · ${dayDistance(date)}" aria-label="查看 ${date}">${i+1}</button>`}<small>${'日一二三四五六'[from(date).getDay()]}</small>${holidayMarker(date,false)}${printing?'':daySwapBadge(swapPairs.get(date),date,true)}${data.notes[date]?'<span class="matrix-note" title="有日期备注">◆</span>':''}</th>`).join('')}${shifts.map(s=>`<th class="matrix-count" scope="col">${esc(s.name)}</th>`).join('')}<th class="matrix-count matrix-attendance" scope="col">出勤</th></tr></thead><tbody>${rows||`<tr><td colspan="${dates.length+shifts.length+2}" class="empty">暂无人员</td></tr>`}${foot}</tbody></table></div>`;
 }
-function printCalendarGrid(){const y=month.getFullYear(),m=month.getMonth(),first=view==='week'?from(selected):new Date(y,m,1),days=new Date(y,m+1,0).getDate(),offset=(first.getDay()+6)%7;first.setDate(first.getDate()-offset);const count=view==='week'?7:Math.ceil((offset+days)/7)*7;let rows='';for(let i=0;i<count;i+=7){let cells='';for(let j=0;j<7;j++){const d=new Date(first);d.setDate(d.getDate()+i+j);const date=key(d),outside=view!=='week'&&d.getMonth()!==m,entries=data.entries.filter(e=>e.date===date&&matches(e)).sort(byShiftOrder);const groups=data.shifts.map(s=>{const group=entries.filter(e=>e.shiftId===s.id);return group.length?`<div class="print-shift ${esc(s.color)}"><b>${esc(s.name)} (${group.length})</b><div>${group.map(e=>esc(person(e.personId).name)+(latestSwap(e)?' ⇄':'')+(e.note?' ◆':'')).join('、')}</div></div>`:'';}).join('');cells+=`<td class="${outside?'print-outside':''}"><div class="print-day-title">${d.getMonth()+1}/${d.getDate()} ${holidayMarker(date)} ${data.notes[date]?'◆':''}</div>${groups}</td>`;}rows+=`<tr>${cells}</tr>`;}return `<table class="print-calendar"><thead><tr>${['一','二','三','四','五','六','日'].map(w=>`<th>周${w}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;}
-function calendarPrintMarkup(){const prefix=key(month).slice(0,7),title=view==='matrix'?'人员排班表':view==='week'?'周排班日历':'月排班日历',filter=[personFilter?person(personFilter).name:'全部人员',shiftFilter?shift(shiftFilter).name:'全部班次'].join(' · ');return `<div class="print-heading"><h1>${esc(data.calendar?.name||'排班日历')} · ${esc(prefix)} ${title}</h1><p>${esc(filter)}　｜　⇄ 换班 / 替班　◆ 有备注</p><p class="print-legend">${data.shifts.filter(s=>!shiftFilter||s.id===shiftFilter).map(s=>`<span class="${esc(s.color)}">${esc(s.name)}</span>`).join('')} ${holidayLegend()}</p></div>${view==='matrix'?calendarMatrix(prefix,true):printCalendarGrid()}`;}
+function printCalendarGrid(){const y=month.getFullYear(),m=month.getMonth(),first=view==='week'?from(selected):new Date(y,m,1),records=scheduleRows(),days=new Date(y,m+1,0).getDate(),offset=(first.getDay()+6)%7;first.setDate(first.getDate()-offset);const count=view==='week'?7:Math.ceil((offset+days)/7)*7;let rows='';for(let i=0;i<count;i+=7){let cells='';for(let j=0;j<7;j++){const d=new Date(first);d.setDate(d.getDate()+i+j);const date=key(d),outside=view!=='week'&&d.getMonth()!==m,entries=records.filter(e=>e.date===date&&matches(e)).sort(byShiftOrder);const groups=scheduleShifts().map(s=>{const group=entries.filter(e=>e.shiftId===s.id);return group.length?`<div class="print-shift ${esc(s.color)}"><b>${esc(s.name)} (${group.length})</b><div>${group.map(e=>esc(person(e.personId).name)+(isOvertime(e)?' '+esc(time(e)):'')+(latestSwap(e)?' ⇄':'')+(e.note?' ◆':'')).join('、')}</div></div>`:'';}).join('');cells+=`<td class="${outside?'print-outside':''}"><div class="print-day-title">${d.getMonth()+1}/${d.getDate()} ${holidayMarker(date)} ${data.notes[date]?'◆':''}</div>${groups}</td>`;}rows+=`<tr>${cells}</tr>`;}return `<table class="print-calendar"><thead><tr>${['一','二','三','四','五','六','日'].map(w=>`<th>周${w}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;}
+function calendarPrintMarkup(){const prefix=key(month).slice(0,7),title=view==='matrix'?'人员排班表':view==='week'?'周排班日历':'月排班日历',filter=[personFilter?person(personFilter).name:'全部人员',shiftFilter?recordShift({shiftId:shiftFilter}).name:'全部班次'].join(' · ');return `<div class="print-heading"><h1>${esc(data.calendar?.name||'排班日历')} · ${esc(prefix)} ${title}</h1><p>${esc(filter)}　｜　⇄ 换班 / 替班　◆ 有备注</p><p class="print-legend">${scheduleShifts().filter(s=>!shiftFilter||s.id===shiftFilter).map(s=>`<span class="${esc(s.color)}">${esc(s.name)}</span>`).join('')} ${holidayLegend()}</p></div>${view==='matrix'?calendarMatrix(prefix,true):printCalendarGrid()}`;}
 function prepareCalendarPrint(){if(data&&page==='calendar'){const area=$('#printArea');area.innerHTML=calendarPrintMarkup();document.body?.classList.add('printing-calendar');}}
 function printSchedule(){prepareCalendarPrint();window.print();}
 if(typeof window!=='undefined'){window.addEventListener('beforeprint',prepareCalendarPrint);window.addEventListener('afterprint',()=>document.body.classList.remove('printing-calendar'));}
 function showCalendarStats(prefix,monthEntries,count){
  const stats=$('#calendarStatsDialog'),date=key(new Date());
  const timedShifts=new Set(data.shifts.filter(s=>s.start).map(s=>s.id));
- const attendance=data.entries.filter(e=>e.date===date&&timedShifts.has(e.shiftId)).length;
+ const attendance=new Set(scheduleRows().filter(e=>e.date===date&&(isOvertime(e)||timedShifts.has(e.shiftId))).map(e=>e.personId)).size;
+ const extra=(data.overtime||[]).filter(e=>e.date.startsWith(prefix+'-'));
  const scheduledDays=new Set(monthEntries.map(e=>e.date)).size;
- $('#calendarStatsContext').textContent=monthLabel(prefix)+' · 当前日历全部人员，不受筛选影响';
- $('#calendarStatsCards').innerHTML=`${card('今日出勤',attendance,'今日有时段的班次','♙','blue')}${card('当月排班',monthEntries.length,'所选月份排班人次','▦','green')}${card('团队成员',data.people.length,'已录入人员','☷','purple')}${card('当月已排天数',`${scheduledDays}/${count}`,'覆盖排班日期','◷','orange')}`;
+ $('#calendarStatsContext').textContent=monthLabel(prefix)+' · 当前日历全部人员，不受筛选影响'+(extra.length?` · 加班 ${extra.length} 次`:'');
+ $('#calendarStatsCards').innerHTML=`${card('今日出勤',attendance,'含加班，同一人只计一次','♙','blue')}${card('当月排班',monthEntries.length,'所选月份排班人次','▦','green')}${card('团队成员',data.people.length,'已录入人员','☷','purple')}${card('当月已排天数',`${scheduledDays}/${count}`,'覆盖排班日期','◷','orange')}`;
  stats.showModal();
 }
 function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.getMonth(),prefix=key(new Date(y,m,1)).slice(0,7), monthEntries=data.entries.filter(x=>x.date.startsWith(prefix)), count=new Date(y,m+1,0).getDate();
@@ -514,13 +539,13 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
  const personChanges=personSwapChanges(history,personFilter,shiftFilter);
  const swapPairs=swapPairsByDate(personFilter?history.filter(record=>[...record.before,...record.after]
    .some(slot=>slot.personId===personFilter&&(!shiftFilter||slot.shiftId===shiftFilter))):history);
- const filterSummary=[personFilter?'人员：'+person(personFilter).name:'',shiftFilter?'班次：'+shift(shiftFilter).name:''].filter(Boolean);
+ const filterSummary=[personFilter?'人员：'+person(personFilter).name:'',shiftFilter?'班次：'+recordShift({shiftId:shiftFilter}).name:''].filter(Boolean);
  const activeFilterMarkup=filterSummary.length?'<div class="calendar-active-filters"><strong>正在筛选</strong><div class="calendar-active-filter-labels">'+filterSummary.map(label=>'<span>'+esc(label)+'</span>').join('')+'</div><button type="button" class="text-button" id="clearCalendarFilters">清除筛选</button></div>':'';
  const first=view==='week'?from(selected):new Date(y,m,1);first.setDate(first.getDate()-(first.getDay()+6)%7);const cells=view==='week'?7:Math.ceil(((new Date(y,m,1).getDay()+6)%7+count)/7)*7;
  const visibleEntries=new Map();
  if(view!=='matrix'){
    const firstDay=key(first), last=new Date(first);last.setDate(last.getDate()+cells-1);const lastDay=key(last);
-   for(const entry of data.entries){
+   for(const entry of scheduleRows()){
      if(entry.date<firstDay||entry.date>lastDay||!matches(entry))continue;
      if(!visibleEntries.has(entry.date))visibleEntries.set(entry.date,[]);
      visibleEntries.get(entry.date).push(entry);
@@ -528,8 +553,8 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
  }
  let grid=['周一','周二','周三','周四','周五','周六','周日'].map(x=>`<div class="weekday">${x}</div>`).join('');
  const rosterLimit=mobileRosterLimit(data.account),desktopLimit=data.account.desktopRosterLimit??null;
- let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=(visibleEntries.get(k)||[]).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all,desktopLimit),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.length+'条换班':''}"><div class="day-top"><span class="day-number">${outside?(d.getMonth()+1)+'/'+d.getDate():d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k,true)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${mobileDayRoster(all,rosterLimit)}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
- $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-tools" id="calendarTools"><button type="button" class="calendar-tools-toggle" id="calendarToolsToggle" aria-controls="calendarToolsActions" aria-expanded="false" aria-label="更多日历操作"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18" cy="12" r="1.65"/></svg></button><div class="calendar-tools-actions" id="calendarToolsActions"><button type="button" class="secondary calendar-stats-trigger" id="calendarStats" aria-haspopup="dialog" aria-controls="calendarStatsDialog"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M7 16v-4m5 4V6m5 10V9"/></svg>排班概览</button><div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-5-5v5h5l-5-5M8.5 14l2.5 2.5 4.5-4.5"/></svg>检查实际排班</button>':''}<button class="secondary" id="printSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zm10-3h.01"/></svg>打印当前视图</button><button class="secondary" id="export"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>导出排班</button></div></div></div>`)+`<div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}" aria-label="筛选和视图${personFilter||shiftFilter?'（已启用筛选）':''}" data-filter-active="${Boolean(personFilter||shiftFilter)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4"/></svg>筛选</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(data.shifts,shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div>${activeFilterMarkup}${!data.holidayYears?.[y]?.available?`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div>`:''}<div class="legend">${data.shifts.map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span>${holidayLegend()}<button class="text-button holiday-link" id="holidayLink">节假日详情</button></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
+ let hasGrouped=false;for(let i=0;view!=='matrix'&&i<cells;i++){const d=new Date(first);d.setDate(d.getDate()+i);const k=key(d),outside=view==='month'&&d.getMonth()!==m,all=(visibleEntries.get(k)||[]).sort(byShiftOrder),pairs=swapPairs.get(k)||[],chips=calendarDayGroups(k,all,desktopLimit),h=holidayInfo(k);if(chips)hasGrouped=true;grid+=`<div class="day ${d.getMonth()!==m?'outside':''} ${k===selected?'selected':''} ${k===today?'is-today':''} ${chips?'smart-calendar-day':''} ${pairs.length?'day-has-swap':''}" data-day="${k}" tabindex="0" role="button" aria-pressed="${k===selected}" aria-label="${k}${all.length?'，'+all.length+'条排班':''}${all.some(isOvertime)?'，有加班':''}${h?'，'+esc(h.name+' '+HOLIDAY_TYPES[h.type]?.label):''}${pairs.length?'，'+pairs.length+'条换班':''}"><div class="day-top"><span class="day-number">${outside?(d.getMonth()+1)+'/'+d.getDate():d.getDate()}</span>${holidayMarker(k)}${daySwapBadge(pairs,k,true)}${data.notes[k]||all.some(e=>e.note)?'<span class="note-mark" title="有备注">◆</span>':''}<button class="day-add" title="添加排班" data-add="${k}">+</button></div>${all.some(isOvertime)?'<span class="mobile-overtime">加班</span>':''}${mobileDayRoster(all,rosterLimit)}<div class="calendar-day-content">${chips}${personSwapComparison(personChanges.get(k),k)}</div></div>`;}
+ $('#content').innerHTML=`<div class="calendar-page">`+heading('排班日历','查看和安排团队成员的每日班次，轻松管理值班日程。',`<div class="calendar-tools" id="calendarTools"><button type="button" class="calendar-tools-toggle" id="calendarToolsToggle" aria-controls="calendarToolsActions" aria-expanded="false" aria-label="更多日历操作"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18" cy="12" r="1.65"/></svg></button><div class="calendar-tools-actions" id="calendarToolsActions"><button type="button" class="secondary calendar-stats-trigger" id="calendarStats" aria-haspopup="dialog" aria-controls="calendarStatsDialog"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M7 16v-4m5 4V6m5 10V9"/></svg>排班概览</button><div class="calendar-heading-actions">${canEditCalendar()?'<button class="secondary" id="checkSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-5-5v5h5l-5-5M8.5 14l2.5 2.5 4.5-4.5"/></svg>检查实际排班</button>':''}<button class="secondary" id="printSchedule"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zm10-3h.01"/></svg>打印当前视图</button><button class="secondary" id="export"><svg class="calendar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>导出排班</button></div></div></div>`)+`<div class="workspace ${view==='matrix'?'matrix-workspace':hasGrouped?'smart-workspace':''}"><div class="calendar-panel"><div class="calendar-toolbar"><div class="month-control"><button class="icon" id="prev" aria-label="上一周期">‹</button>${monthSelectors('calendar',prefix)}<button class="icon" id="next" aria-label="下一周期">›</button><button class="secondary" id="today">今天</button>${data.smartMonths?.[prefix]?'<span class="badge blue">智能排班</span>':''}</div><button type="button" class="secondary calendar-filter-toggle" id="calendarFiltersToggle" aria-controls="calendarFilters" aria-expanded="${calendarFiltersOpen}" aria-label="筛选和视图${personFilter||shiftFilter?'（已启用筛选）':''}" data-filter-active="${Boolean(personFilter||shiftFilter)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10m-7 5h4"/></svg>筛选</button><div class="filters" id="calendarFilters"><select id="personFilter" aria-label="人员筛选">${options(data.people,personFilter,'全部人员')}</select><select id="shiftFilter" aria-label="班次筛选">${options(scheduleShifts(),shiftFilter,'全部班次')}</select><select id="view" aria-label="日历视图"><option value="month" ${view==='month'?'selected':''}>月视图</option><option value="week" ${view==='week'?'selected':''}>周视图</option><option value="matrix" ${view==='matrix'?'selected':''}>人员排班表</option></select></div></div>${activeFilterMarkup}${!data.holidayYears?.[y]?.available?`<div class="holiday-notice">${y} 年完整官方节假日安排尚未同步，不提前推测放假或补班日期。</div>`:''}<div class="legend">${scheduleShifts().map(s=>`<span class="legend-item ${s.color}"><i></i>${esc(s.name)}</span>`).join('')}<span class="swap-legend">${swapMark()} ⇄ 后显示对应的换班日期</span><span>◆ 有备注</span>${holidayLegend()}<button class="text-button holiday-link" id="holidayLink">节假日详情</button></div>${view==='matrix'?calendarMatrix(prefix,false,swapPairs,personChanges):`<div class="${hasGrouped?'smart-calendar-scroll':''}"><div class="calendar-grid ${view==='week'?'week-grid':''}">${grid}</div></div>`}</div><aside class="detail" id="detail"></aside></div></div>`;
  const toolsToggle=$('#calendarToolsToggle');
  toolsToggle.onclick=()=>toolsToggle.setAttribute('aria-expanded',String(toolsToggle.getAttribute('aria-expanded')!=='true'));
  $('#calendarTools').onkeydown=e=>{
@@ -545,13 +570,20 @@ function calendar(){closeDayDetailSheet();const y=month.getFullYear(),m=month.ge
    calendarFiltersOpen=!calendarFiltersOpen;
    filterToggle.setAttribute('aria-expanded',String(calendarFiltersOpen));
  };
- $('#holidayLink').onclick=()=>go('holidays');$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);bindMonthPicker('calendar');$('#calendarMonth').onchange=e=>{const target=e.target.value;if(!validMonth(target)){e.target.value=prefix;return;}selected=target+'-01';month=from(selected);render();};$('#today').onclick=()=>{selected=today;month=from(today);render();};$('#view').onchange=e=>{view=e.target.value;render();};$('#personFilter').onchange=e=>{personFilter=e.target.value;render();};$('#shiftFilter').onchange=e=>{shiftFilter=e.target.value;render();};if($('#checkSchedule'))$('#checkSchedule').onclick=()=>{closeCalendarTools(true);showScheduleReport(prefix);};$('#printSchedule').onclick=()=>{closeCalendarTools(true);printSchedule();};$('#export').onclick=()=>{closeCalendarTools(true);exportCSV(monthEntries.filter(matches),prefix);};
+ $('#holidayLink').onclick=()=>go('holidays');$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);bindMonthPicker('calendar');$('#calendarMonth').onchange=e=>{const target=e.target.value;if(!validMonth(target)){e.target.value=prefix;return;}selected=target+'-01';month=from(selected);render();};$('#today').onclick=()=>{selected=today;month=from(today);render();};$('#view').onchange=e=>{view=e.target.value;render();};$('#personFilter').onchange=e=>{personFilter=e.target.value;render();};$('#shiftFilter').onchange=e=>{shiftFilter=e.target.value;render();};if($('#checkSchedule'))$('#checkSchedule').onclick=()=>{closeCalendarTools(true);showScheduleReport(prefix);};$('#printSchedule').onclick=()=>{closeCalendarTools(true);printSchedule();};$('#export').onclick=()=>{closeCalendarTools(true);exportCSV(scheduleRows().filter(e=>e.date.startsWith(prefix)&&matches(e)),prefix);};
  bindCalendarDays(prefix,visibleEntries,swapPairs,personChanges);
  document.querySelectorAll('[data-add]').forEach(el=>el.onclick=e=>{e.stopPropagation();entryDialog(null,el.dataset.add);});
  bindEntries();
  detail(swapPairs.get(selected),personChanges.get(selected));
 }
 function bindCalendarDays(prefix,visibleEntries,swapPairs,personChanges){
+ document.querySelectorAll('.matrix-day').forEach(button=>button.onclick=()=>{
+   selected=button.dataset.day;
+   month=from(selected);
+   detail(swapPairs.get(selected),personChanges.get(selected));
+   saveWorkspace();
+   openDayDetailSheet();
+ });
  let activeCell=$('.calendar-grid [data-day].selected');
  document.querySelectorAll('.calendar-grid [data-day]').forEach(el=>{
   el.onclick=()=>{
@@ -635,8 +667,59 @@ async function showScheduleReport(target){
  }catch(error){toast(error.message);}finally{if(button?.isConnected){button.disabled=false;button.textContent='检查实际排班';}}
 }
 function move(delta){if(view==='week'){const d=from(selected);d.setDate(d.getDate()+delta*7);selected=key(d);month=d;}else{month=new Date(month.getFullYear(),month.getMonth()+delta,1);selected=key(month);}render();}
-function detail(pairs,personChanges,entries=data.entries.filter(e=>e.date===selected&&matches(e)).sort(byShiftOrder)){const d=from(selected),note=data.notes[selected],panel=$('#detail');panel.innerHTML=`<div class="detail-title"><div><div class="eyebrow">日程详情</div><h2 id="dayDetailTitle">${d.getMonth()+1}月${d.getDate()}日</h2><p>${d.getFullYear()}年 · ${weekdays[d.getDay()]} ${selected===today?' · 今天':''}</p></div><div class="day-detail-badges"><span class="badge blue">${entries.length} 条</span>${daySwapBadge(pairs,selected)}</div><button type="button" class="icon day-detail-close" id="dayDetailClose" aria-label="关闭当天排班">×</button></div>${holidayDetail(selected)}${personSwapComparison(personChanges,selected)}<div class="detail-section">当日排班 <button class="text-button" id="detailAdd">＋ 添加</button></div>${entries.length?entries.map(e=>{const p=person(e.personId),s=shift(e.shiftId),change=latestSwap(e);return `<div class="d-entry" data-entry="${esc(e.id)}" ${change?'data-view-swap="true"':''} role="button" tabindex="0"><div class="row"><b>${esc(p.name)} ${change?swapMark():''}</b><span class="badge ${s.color}">${esc(s.name)}</span></div><p>${esc(p.department||'未分组')} · ${esc(time(s))}</p>${change?`<p class="view-swap-link">查看换班详情</p>`:''}${e.note?`<p class="full-remark">排班备注：${esc(e.note)}</p>`:''}</div>`;}).join(''):'<div class="empty">暂无符合条件的排班</div>'}<div class="detail-section">日期备注 <button class="text-button" id="noteEdit">${note?'编辑':'＋ 添加'}</button></div>${note?`<div class="note-box">${esc(note)}</div>`:'<div class="empty">暂无日期备注</div>'}`;$('#dayDetailClose').onclick=()=>closeDayDetailSheet(true);$('#detailAdd').onclick=()=>entryDialog(null,selected);$('#noteEdit').onclick=()=>noteDialog(selected);bindEntries(panel);}
-function bindEntries(root=document){(root.querySelectorAll?.('[data-entry]')||[]).forEach(el=>{if(!canEditCalendar()&&el.classList.contains?.('text-button'))el.textContent='查看';el.onclick=e=>{e.stopPropagation();const entry=data.entries.find(x=>x.id===el.dataset.entry);if(!entry)return;if(el.dataset.viewSwap==='true'||!canEditCalendar())showSwapDetails(entry);else entryDialog(entry);};if(el.tagName!=='BUTTON')el.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();el.click();}};});}
+function overtimeDialog(item){
+  if(!canEditCalendar()){
+    if(item)modal('加班详情',`<p>${esc(item.date)} · ${esc(person(item.personId).name)}</p><p>${esc(time(item))} · ${overtimeDuration(item)}</p><p class="full-remark">${esc(item.note||'无备注')}</p>`,null,null,'关闭');
+    return;
+  }
+  if(!data.people.length){toast('请先在人员管理中添加人员');return;}
+  const target=item?.personId||personFilter||(data.people.length===1?data.people[0].id:'');
+  const people=data.people.map(p=>({...p,name:p.name+(p.department?' · '+p.department:'')}));
+  modal(item?'编辑加班':'登记加班',`<label>日期<input id="overtimeDate" name="date" type="date" value="${esc(item?.date||selected)}" required></label>
+    <label>加班人员<select name="personId" id="overtimePerson" required>${options(people,target,'请选择人员')}</select></label>
+    <div class="two-col overtime-times">
+      <label>开始时间<input type="time" id="overtimeStart" name="start" value="${esc(item?.start||'09:00')}" required></label>
+      <label>结束时间<input type="time" id="overtimeEnd" name="end" value="${esc(item?.end||'17:00')}" required></label>
+    </div>
+    <div class="overtime-summary" role="status"><strong id="overtimeDuration"></strong><span id="overtimeOriginal"></span></div>
+    <label>加班备注（选填）<textarea name="note" maxlength="1000" placeholder="例如，周末临时值守">${esc(item?.note||'')}</textarea></label>`,async values=>{
+      data=await api('overtime',{...values,action:'save',id:item?.id});
+      selected=values.date;month=from(selected);
+      if(shiftFilter!==overtimeShift.id)shiftFilter='';
+      if(personFilter&&personFilter!==values.personId)personFilter='';
+      return {message:'加班已保存 · '+overtimeDuration(values)};
+    },item?async()=>{
+      data=await api('overtime',{action:'delete',id:item.id});
+      if(shiftFilter===overtimeShift.id&&!data.overtime.length)shiftFilter='';
+    }:null,'保存加班');
+  function update(){
+    const start=$('#overtimeStart').value,end=$('#overtimeEnd').value;
+    const duration=overtimeDuration({start,end});
+    $('#overtimeDuration').textContent=duration?(end<start?'次日结束 · ':'')+'共 '+duration:'请选择不同的起止时间';
+    const id=$('#overtimePerson').value,date=$('#overtimeDate').value;
+    const original=data.entries.find(e=>e.personId===id&&e.date===date);
+    $('#overtimeOriginal').textContent=(original?'原班次 '+shift(original.shiftId).name+' · ':'')+'加班单独记录，保留原排班。';
+  }
+  for(const id of ['Date','Person','Start','End'])$('#overtime'+id).oninput=update;
+  update();
+}
+function detail(pairs,personChanges,entries=scheduleRows().filter(e=>e.date===selected&&matches(e)).sort(byShiftOrder)){
+  const d=from(selected),note=data.notes[selected],panel=$('#detail');
+  panel.innerHTML=`<div class="detail-title"><div><div class="eyebrow">日程详情</div><h2 id="dayDetailTitle">${d.getMonth()+1}月${d.getDate()}日</h2><p>${d.getFullYear()}年 · ${weekdays[d.getDay()]} · <strong class="day-distance">${dayDistance(selected)}</strong></p></div><div class="day-detail-badges"><span class="badge blue">${entries.length} 条</span>${daySwapBadge(pairs,selected)}</div><button type="button" class="icon day-detail-close" id="dayDetailClose" aria-label="关闭当天排班">×</button></div>${holidayDetail(selected)}${personSwapComparison(personChanges,selected)}<div class="detail-section">当日排班 <div class="day-actions">${canEditCalendar()?'<button class="text-button" id="detailOvertime">登记加班</button>':''}<button class="text-button" id="detailAdd">＋ 添加</button></div></div>${entries.length?entries.map(e=>{const p=person(e.personId),s=recordShift(e),change=latestSwap(e);return `<div class="d-entry${isOvertime(e)?' overtime-entry':''}" ${rowTarget(e)} ${change?'data-view-swap="true"':''} role="button" tabindex="0"><div class="row"><b>${esc(p.name)} ${change?swapMark():''}</b><span class="badge ${s.color}">${esc(s.name)}</span></div><p>${esc(p.department||'未分组')} · ${esc(time(s))}${isOvertime(e)?`<span class="overtime-length">共 ${overtimeDuration(e)}</span>`:''}</p>${change?`<p class="view-swap-link">查看换班详情</p>`:''}${e.note?`<p class="full-remark">${isOvertime(e)?'加班':'排班'}备注：${esc(e.note)}</p>`:''}</div>`;}).join(''):'<div class="empty">暂无符合条件的排班</div>'}<div class="detail-section">日期备注 <button class="text-button" id="noteEdit">${note?'编辑':'＋ 添加'}</button></div>${note?`<div class="note-box">${esc(note)}</div>`:'<div class="empty">暂无日期备注</div>'}`;$('#dayDetailClose').onclick=()=>closeDayDetailSheet(true);$('#detailAdd').onclick=()=>entryDialog(null,selected);
+  if($('#detailOvertime'))$('#detailOvertime').onclick=()=>overtimeDialog();
+  $('#noteEdit').onclick=()=>noteDialog(selected);bindEntries(panel);}
+function bindEntries(root=document){
+  (root.querySelectorAll?.('[data-overtime]')||[]).forEach(el=>{
+    el.onclick=event=>{
+      event.stopPropagation();
+      const item=data.overtime?.find(e=>e.id===el.dataset.overtime);
+      if(item)overtimeDialog(item);
+    };
+    if(el.tagName!=='BUTTON')el.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();el.click();}
+    };
+  });
+  (root.querySelectorAll?.('[data-entry]')||[]).forEach(el=>{if(!canEditCalendar()&&el.classList.contains?.('text-button'))el.textContent='查看';el.onclick=e=>{e.stopPropagation();const entry=data.entries.find(x=>x.id===el.dataset.entry);if(!entry)return;if(el.dataset.viewSwap==='true'||!canEditCalendar())showSwapDetails(entry);else entryDialog(entry);};if(el.tagName!=='BUTTON')el.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();el.click();}};});}
 function modal(title,body,handler,del,submitLabel='保存'){
   closeDayDetailSheet(true);
   $('#modalTitle').textContent=title;
@@ -1292,15 +1375,15 @@ function list(){
  }:null;
  table('排班记录','查阅、筛选和编辑所有排班明细。','<button class="secondary" id="export">导出筛选结果</button>',['日期','姓名','部门','班次','时间','备注','操作'],'');
  const tools=$('#tableTools'),rows=$('#rows');
- tools.innerHTML=`<input id="search" placeholder="搜索姓名、备注…">${monthSelectors('list',restore?.month??key(month).slice(0,7),true)}<select id="listPerson">${options(data.people,restore?.personId||'','全部人员')}</select><select id="listShift">${options(data.shifts,restore?.shiftId||'','全部班次')}</select>`;
+ tools.innerHTML=`<input id="search" placeholder="搜索姓名、备注…">${monthSelectors('list',restore?.month??key(month).slice(0,7),true)}<select id="listPerson">${options(data.people,restore?.personId||'','全部人员')}</select><select id="listShift">${options(scheduleShifts(),restore?.shiftId||'','全部班次')}</select>`;
  const query=$('#search'),monthInput=$('#listMonth'),personInput=$('#listPerson'),shiftInput=$('#listShift'),panel=tools.closest('.table-panel');
  panel.dataset.recordsScope=scope;
  query.value=restore?.query||'';
  let filtered=[];
  function update(){
   const q=query.value.trim(),m=monthInput.value,p=personInput.value,s=shiftInput.value;
-  filtered=data.entries.filter(e=>(!m||e.date.startsWith(m+'-'))&&(!p||e.personId===p)&&(!s||e.shiftId===s)&&(!q||(person(e.personId).name+e.note).includes(q))).sort((a,b)=>a.date.localeCompare(b.date));
-  rows.innerHTML=filtered.length?filtered.map(e=>`<tr><td>${e.date}</td><td>${esc(person(e.personId).name)}</td><td>${esc(person(e.personId).department)}</td><td><span class="badge ${shift(e.shiftId).color}">${esc(shift(e.shiftId).name)}</span></td><td>${esc(time(shift(e.shiftId)))}</td><td>${esc(e.note||'—')}</td><td><button class="text-button" data-entry="${esc(e.id)}">编辑</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty">未找到排班记录</td></tr>';
+  filtered=scheduleRows().filter(e=>(!m||e.date.startsWith(m+'-'))&&(!p||e.personId===p)&&(!s||e.shiftId===s)&&(!q||(person(e.personId).name+recordShift(e).name+(e.note||'')).includes(q))).sort((a,b)=>a.date.localeCompare(b.date));
+  rows.innerHTML=filtered.length?filtered.map(e=>`<tr><td>${e.date}</td><td>${esc(person(e.personId).name)}</td><td>${esc(person(e.personId).department)}</td><td><span class="badge ${recordShift(e).color}">${esc(recordShift(e).name)}</span></td><td>${esc(time(recordShift(e)))}${isOvertime(e)?` · ${overtimeDuration(e)}`:''}</td><td>${esc(e.note||'—')}</td><td><button class="text-button" ${rowTarget(e)}>${canEditCalendar()?'编辑':'查看'}</button></td></tr>`).join(''):'<tr><td colspan="7" class="empty">未找到排班记录</td></tr>';
   bindEntries(rows);
  }
  bindMonthPicker('list');
@@ -1337,7 +1420,7 @@ async function previewPersonDeletion(id){
    if(preview?.person?.id!==id||!preview.counts||!/^[a-f0-9]{64}$/.test(preview.signature||'')){
      throw Error('未取得有效的删除预览，请确认页面和服务端使用同一版本后重试。没有删除任何记录。');
    }
-   const labels={entries:'条排班记录',roster:'项固定名单',exclusions:'条班次排除规则',restGroups:'组轮休规则',followGroups:'组跟班规则',smartMonths:'个月的智能排班记录',swaps:'条换班历史'};
+   const labels={entries:'条排班记录',overtime:'条加班记录',roster:'项固定名单',exclusions:'条班次排除规则',restGroups:'组轮休规则',followGroups:'组跟班规则',smartMonths:'个月的智能排班记录',swaps:'条换班历史'};
    const affected=Object.entries(labels).filter(([key])=>preview.counts[key]>0);
    modal('强制删除人员',`<p class="hint">将从当前日历删除 <b>${esc(preview.person.name)}</b>，并清理以下关联数据。其他人员的排班保留。</p>
      <ul class="person-delete-impact">${affected.map(([key,label])=>`<li><b>${preview.counts[key]}</b> ${label}</li>`).join('')}</ul>
@@ -1356,7 +1439,7 @@ async function previewPersonDeletion(id){
  }catch(error){if(isCurrent())$('#modalError').textContent=personDeletionError(error);}
  finally{if(body.firstChild===contents)button.disabled=false;}
 }
-function peopleRemovalReason(id){if(data.entries.some(e=>e.personId===id))return '有排班记录';if((data.smartRoster||[]).includes(id))return '固定智能排班名单';if((data.smartExclusions||[]).some(e=>e.personId===id))return '有班次排除规则';if((data.smartRestGroups||[]).some(g=>g.personIds.includes(id)))return '有不可同时轮休规则';if((data.smartFollowGroups||[]).some(g=>g.leaderId===id||g.followerIds.includes(id)))return '有跟班规则';if(Object.values(data.smartMonths||{}).some(m=>m.roster?.includes(id)))return '有已发布智能排班';if((data.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===id)))return '有换班历史';return '';}
+function peopleRemovalReason(id){if(data.entries.some(e=>e.personId===id))return '有排班记录';if(data.overtime?.some(e=>e.personId===id))return '有加班记录';if((data.smartRoster||[]).includes(id))return '固定智能排班名单';if((data.smartExclusions||[]).some(e=>e.personId===id))return '有班次排除规则';if((data.smartRestGroups||[]).some(g=>g.personIds.includes(id)))return '有不可同时轮休规则';if((data.smartFollowGroups||[]).some(g=>g.leaderId===id||g.followerIds.includes(id)))return '有跟班规则';if(Object.values(data.smartMonths||{}).some(m=>m.roster?.includes(id)))return '有已发布智能排班';if((data.swaps||[]).some(s=>[...(s.before||[]),...(s.after||[])].some(e=>e.personId===id)))return '有换班历史';return '';}
 function collectPeopleBatch(rows,validate=true){const adds=[],updates=[],deletes=[];for(const [i,row] of rows.entries()){if(row.deleted){if(row.id)deletes.push({id:row.id,previous:row.previous});continue;}const name=row.name.trim(),department=row.department.trim();if(!row.id&&!name&&!department)continue;if(validate&&(!name||name.length>30||department.length>30))throw Error(`第 ${i+1} 行：请输入姓名，姓名和部门均不得超过30个字符`);if(!row.id)adds.push({name,department});else if(name!==row.previous.name||department!==row.previous.department)updates.push({id:row.id,name,department,previous:row.previous});}return {adds,updates,deletes};}
 function peopleBatchDialog(){
  const calendar=activeCalendarId,rows=data.people.map(p=>({id:p.id,name:p.name,department:p.department||'',previous:{name:p.name,department:p.department||''},reason:peopleRemovalReason(p.id),deleted:false}));let saving=false;
@@ -1443,7 +1526,7 @@ function accounts(){
 function accountDialog(a=null){const editing=!!a,locked=editing&&(a.owner||a.id===data.account.id);modal(editing?'编辑用户':'新建用户',`${editing?`<label>登录账号<input value="${esc(a.username)}" readonly></label>`:'<label>登录账号<input name="username" required minlength="2" maxlength="32" autocomplete="off" placeholder="例如 zhangsan 或 张三"></label>'}<label>显示名称<input name="name" value="${esc(a?.name||'')}" maxlength="30" placeholder="姓名或昵称"></label><label>角色<select name="role" ${locked?'disabled':''}><option value="viewer" ${a?.role!=='admin'?'selected':''}>普通用户 · 查看团队/管理个人日历</option><option value="admin" ${a?.role==='admin'?'selected':''}>管理员 · 团队排班和账号管理</option></select></label>${editing?'':`<label>初始密码<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password" placeholder="至少8个字符"></label><label>确认初始密码<input name="confirm" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>`}<p class="hint">普通用户可查看团队日历，并管理自己的私有日历。管理员可以管理团队排班和登录账号，但不能访问其他用户的私有日历。</p>`,async b=>{if(!editing&&b.password!==b.confirm)throw new Error('两次输入的密码不一致');data=await api('accounts',{action:editing?'update':'create',id:a?.id,username:b.username,name:b.name,role:locked?a.role:b.role,password:b.password});updateAccountHeader();});}
 function resetAccountDialog(a){modal('重置用户密码',`<div class="hint">正在为 ${esc(a.name)}（${esc(a.username)}）重置密码。保存后此账号的所有已登录会话将失效。</div><label>新密码<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label><label>确认密码<input name="confirm" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>`,async b=>{if(b.password!==b.confirm)throw new Error('两次输入的密码不一致');data=await api('accounts',{action:'reset',id:a.id,password:b.password});});}
 const calendarClearSections={
-  entries:'排班记录',notes:'日期备注',smartPlans:'智能排班记录',roster:'固定 20 人名单',exclusions:'班次排除与指定班次'
+  entries:'排班记录',overtime:'加班记录',notes:'日期备注',smartPlans:'智能排班记录',roster:'固定 20 人名单',exclusions:'班次排除与指定班次'
 };
 
 async function clearRecoveryDialog(){
@@ -1578,7 +1661,7 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
   $('#exportBeforeClear').onclick=()=>{
     const {scope:range,month:target}=readRequest();
     if(range==='month'&&!validMonth(target))return;
-    exportCSV(target?data.entries.filter(entry=>entry.date.startsWith(target+'-')):data.entries,target||'全部');
+    exportCSV(target?scheduleRows().filter(entry=>entry.date.startsWith(target+'-')):scheduleRows(),target||'全部');
   };
   refreshPreview();
 }
@@ -1638,7 +1721,7 @@ function settings(){
     if(b.password!==b.confirm)throw new Error('两次输入的密码不一致');
     data=await api('password',b);
   });
-  $('#exportAll').onclick=()=>exportCSV(data.entries,'全部');
+  $('#exportAll').onclick=()=>exportCSV(scheduleRows(),'全部');
   $('#manageCalendars').onclick=()=>go('calendars');
   if(canManageShiftBindings())$('#manageShiftBindings').onclick=shiftBindingDialog;
   if(editable){
@@ -1677,10 +1760,10 @@ function settings(){
     }finally{preference.disabled=false;}
   };
 }
-function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,shift(e.shiftId).name,shift(e.shiftId).start,shift(e.shiftId).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
+function exportCSV(entries,name){const cell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const rows=[['日期','姓名','部门','班次','开始','结束','排班备注','日期备注'],...entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,person(e.personId).name,person(e.personId).department,recordShift(e).name,recordShift(e).start,recordShift(e).end,e.note,data.notes[e.date]||''])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8;'}));const a=document.createElement('a');a.href=url;a.download=`排班_${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('排班记录已导出');}
 const backupAreas = {
   accounts: ['登录账号', '账号、角色及登录凭据'],
-  team: ['默认团队日历', '人员、班次、排班、备注及智能规则'],
+  team: ['默认团队日历', '人员、班次、排班、加班、备注及智能规则'],
   calendars: ['附加日历', '个人和共享日历、成员权限及各自的排班']
 };
 function validBackupSections(sections){
@@ -1728,7 +1811,7 @@ function createBackupDialog(){
     ${isSystemOwner()?'<label>备份范围<select id="backupMode"><option value="calendar">单个日历</option><option value="system">按系统模块</option></select></label>':''}
     <fieldset class="backup-options" id="backupCalendarOptions">
       <label>选择日历<select name="calendarId" id="backupCalendar" required>${options(calendars,initialCalendar,'请选择日历')}</select></label>
-      <p class="backup-form-note">包含该日历的人员、班次、排班、备注、换班历史及智能排班规则。</p>
+      <p class="backup-form-note">包含该日历的人员、班次、排班、加班、备注、换班历史及智能排班规则。</p>
     </fieldset>
     ${isSystemOwner()?`<fieldset class="backup-options" id="backupSystemOptions" hidden disabled><legend>系统模块</legend>${choices}
       <p class="backup-form-note">迁移全部附加日历时，可同时备份登录账号以保留日历归属和共享权限。</p>
@@ -1912,7 +1995,7 @@ function backups(){
 }
 const auditActions={
   '/api/login':'登录','/api/logout':'退出登录','/api/password':'修改密码','/api/accounts':'管理账号','/api/preferences':'修改显示偏好',
-  '/api/calendars':'管理日历','/api/entry':'修改排班','/api/note':'修改备注','/api/swap':'换班操作',
+  '/api/calendars':'管理日历','/api/entry':'修改排班','/api/overtime':'修改加班','/api/note':'修改备注','/api/swap':'换班操作',
   '/api/person':'管理人员','/api/people-batch':'批量管理人员','/api/people-bulk':'批量调整人员','/api/shift':'管理班次',
   '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班','/api/calendar-clear-recovery':'单月清理恢复点','/api/shift-bindings':'管理排班人员绑定',
   '/api/smart/exclusions':'修改班次规则','/api/smart/rest-groups':'修改互斥休息规则','/api/smart/follow-groups':'修改跟班规则',
@@ -1969,7 +2052,7 @@ function auditLogs(){
   </div>`;
   loadAuditHistory($('#auditHistory'));
 }
-function render(){if(!data)return;({myshifts:myShiftsPage,calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}
+function render(){if(!data)return;if(shiftFilter===overtimeShift.id&&!data.overtime?.length)shiftFilter='';({myshifts:myShiftsPage,calendar,calendars,smart,list,swaps,people,shifts,holidays:holidaysPage,accounts,settings,backups,audit:auditLogs}[page])();saveWorkspace();}
 function showAppVersion(info){
   if(typeof info?.version!=='string'||!/^\d+\.\d+\.\d+$/.test(info.version))return;
   for(const label of document.querySelectorAll('[data-app-version]'))label.textContent='版本 v'+info.version;

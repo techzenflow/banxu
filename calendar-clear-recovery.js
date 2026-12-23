@@ -1,7 +1,7 @@
 // Monthly cleanup recovery points are stored with the database so creating a
 // point and clearing its data (or consuming it and restoring) are atomic.
 const fields = Object.freeze({
-  entries:'entries', notes:'notes', smartPlans:'smartMonths',
+  entries:'entries', overtime:'overtime', notes:'notes', smartPlans:'smartMonths',
   roster:'smartRoster', exclusions:'smartExclusions'
 });
 const limit = 10;
@@ -57,6 +57,13 @@ function restorePlan(work, point, conflicts) {
     const existing=selected.exclusions.filter(rule => keys.has(JSON.stringify([rule.date,rule.personId])) || ids.has(rule.id));
     if (existing.length) report('exclusions','已有同一人员同一天的规则',existing.slice(0,4).map(example));
     if (selected.exclusions.some(rule => !people.has(rule.personId))) report('exclusions','原规则引用的人员已不存在');
+  }
+  if (selected.overtime) {
+    const ids=new Set(work.overtime.map(item=>item.id));
+    if(selected.overtime.some(item=>!people.has(item.personId)))report('overtime','原加班人员已不存在');
+    if(selected.overtime.some(item=>ids.has(item.id))||require('./overtime').overlaps([...work.overtime,...selected.overtime])){
+      report('overtime','已有重复记录或加班时间冲突');
+    }
   }
   if (selected.entries) {
     const byPerson = new Map(), ids = new Set();

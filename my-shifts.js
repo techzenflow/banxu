@@ -29,13 +29,14 @@ function summarize(scopes,day,now){
   for(const {id,name,data,person} of scopes){
     calendars.push({id,name,personName:person.name});
     const shifts=new Map(data.shifts.map(shift=>[shift.id,shift]));
-    for(const entry of data.entries){
+    for(const entry of [...data.entries,...(data.overtime??[])]){
       if(entry.personId!==person.id||entry.date<(monday<yesterday?monday:yesterday))continue;
-      const shift=shifts.get(entry.shiftId);if(!shift)continue;
+      const isOvertime=entry.shiftId===undefined;
+      const shift=isOvertime?{name:'加班',start:entry.start,end:entry.end}:shifts.get(entry.shiftId);if(!shift)continue;
       const timed=clock.test(shift.start)&&clock.test(shift.end);
       const overnight=timed&&shift.end<=shift.start;
       const roleIds=data.smartMonths?.[entry.date.slice(0,7)]?.roleShiftIds;
-      const rest=roleIds?.rest===shift.id||restName.test(shift.name.trim());
+      const rest=!isOvertime&&(roleIds?.rest===shift.id||restName.test(shift.name.trim()));
       const startAt=entry.date+'T'+(timed?shift.start:'00:00');
       const endAt=(overnight?addDays(entry.date,1):entry.date)+'T'+shift.end;
       if(timed&&!rest){
