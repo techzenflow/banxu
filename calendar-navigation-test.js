@@ -5,56 +5,15 @@ const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
 const {spawn}=require('node:child_process');
-const {addDays,summarize}=require('./my-shifts');
-
-const person={id:'p1',name:'同名',department:'甲组'};
-const day='2026-12-07'; // Monday
-const teamSchedule={
-  people:[person,{id:'p2',name:'同名',department:'乙组'}],
-  shifts:[{id:'night',name:'夜班',start:'20:00',end:'08:00'},{id:'white',name:'早班',start:'08:00',end:'16:00'},{id:'rest',name:'休息',start:'',end:''},{id:'custom',name:'特别调整',start:'',end:''},{id:'all',name:'培训',start:'',end:''}],
-  entries:[
-    {date:'2026-12-06',personId:'p1',shiftId:'night',note:'跨周夜班'},
-    {date:day,personId:'p1',shiftId:'white',note:'个人备注'},
-    {date:day,personId:'p2',shiftId:'white',note:'不该出现的备注'},
-    {date:'2026-12-08',personId:'p1',shiftId:'rest'},
-    {date:'2026-12-09',personId:'p1',shiftId:'custom'},
-    {date:'2026-12-10',personId:'p1',shiftId:'all'},
-    {date:'2027-01-01',personId:'p1',shiftId:'white'}
-  ],
-  smartMonths:{'2026-12':{roster:['p1'],roleShiftIds:{rest:'custom'}}}
-};
-const team={id:'team',name:'团队共享日历',data:teamSchedule,person};
-const withOvertime={...team,data:{...teamSchedule,overtime:[
-  {date:'2026-12-12',personId:'p1',start:'22:00',end:'01:00'},
-  {date:'2026-12-12',personId:'p2',start:'18:00',end:'21:00'}
-]}};
-assert.deepEqual(summarize([withOvertime],'2026-12-12','16:00').next.map(s=>s.shift),['加班']);
-assert.equal(summarize([withOvertime],'2026-12-13','00:30').today[0].ongoing,true);
-const at=(time,date=day)=>summarize([team],date,time);
-assert.deepEqual(at('07:59').today.map(e=>[e.shift,e.overnight,e.ongoing]),[['夜班',true,true],['早班',false,false]]);
-assert.deepEqual(at('08:00').today.map(e=>e.ongoing),[false,true]);
-assert.deepEqual(at('07:59').next.map(e=>e.shift),['早班']);
-assert.deepEqual(at('08:00').next.map(e=>e.shift),['培训']);
-assert.deepEqual(at('08:00').week.map(row=>row.shifts[0]?.shift||''),['早班','休息','特别调整','培训','','','']);
-assert.equal(at('08:00','2026-12-10').next[0].date,'2027-01-01');
-assert.equal(at('08:00','2027-01-01').next.length,0);
-assert.equal(addDays('2028-02-28',1),'2028-02-29');
-assert.equal(at('07:50').refreshAt,'2026-12-07T08:00');
-assert.equal(at('08:00').refreshAt,'2026-12-07T16:00');
-assert.equal(at('16:00').refreshAt,'2026-12-08T00:00');
-assert.equal(at('23:59','2026-12-06').refreshAt,'2026-12-07T00:00');
-assert.equal(at('00:00','2026-12-07').refreshAt,'2026-12-07T08:00');
-assert.equal(at('23:45','2026-12-07').refreshAt,'2026-12-08T00:00');
-assert.equal(summarize([],'2026-12-31','23:59').refreshAt,'2027-01-01T00:00');
-const tied=summarize([team,{...team,id:'other',name:'另一个日历'}],day,'07:59');
-assert.equal(tied.next.length,2);
+const day='2026-12-07';
+const addDays=(date,n)=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
 
 async function testNavigation(){
   const html=fs.readFileSync(path.join(__dirname,'public/index.html'),'utf8');
   const workbench=html.match(/<div id="appNavigation"[^>]*>.*?<nav>(.*?)<\/nav>/)?.[1];
   assert.ok(workbench);
-  assert.deepEqual([...workbench.matchAll(/data-page="([^"]+)"/g)].slice(0,2).map(m=>m[1]),['calendar','myshifts']);
-  assert.match(html,/<button[^>]*class="mobile-my-shifts[^"]*"[^>]*data-page="myshifts"/);
+  assert.deepEqual([...workbench.matchAll(/data-page="([^"]+)"/g)].slice(0,2).map(m=>m[1]),['calendar','calendars']);
+  assert.doesNotMatch(html,/我的班表|data-page="myshifts"/);
   const vm=require('node:vm'),elements=new Map();
   const element=selector=>{
     if(!elements.has(selector))elements.set(selector,{style:{},classList:{toggle(){},add(){},remove(){}},addEventListener(){}});
@@ -65,7 +24,7 @@ async function testNavigation(){
     document:{querySelector:element,querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){},matchMedia:()=>({get matches(){return mobile;},addEventListener(){}})},
     fetch:()=>new Promise(()=>{}),clearTimeout(){},setTimeout(){},
-    fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer',hasMyShifts:true},calendar:{id:'team'},calendars:[],people:[],shifts:[],entries:[]},
+    fixture:{account:{id:'bound',username:'test',name:'测试',role:'viewer'},calendar:{id:'team'},calendars:[],people:[],shifts:[],entries:[]},
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'public/app.js'),'utf8'),context);
   vm.runInContext('render=()=>{}',context);
@@ -74,7 +33,7 @@ async function testNavigation(){
     await vm.runInContext('showApp(fixture)',context);
     assert.equal(element('#breadcrumb').textContent,'排班日历');
     await vm.runInContext("showApp(fixture,{accountId:'bound',calendarId:'team',page:'myshifts'})",context);
-    assert.equal(element('#breadcrumb').textContent,'我的班表');
+    assert.equal(element('#breadcrumb').textContent,'排班日历');
   }
   const secondary='00000000-0000-0000-0000-000000000001';
   context.fixture.calendars=[{id:'team',kind:'team',name:'团队'},{id:secondary,kind:'private',name:'私人',canManage:true},{id:'shared',kind:'team',name:'他人的共享日历',canEdit:true,canManage:false}];
@@ -161,7 +120,7 @@ async function testNavigation(){
 }
 
 async function testApi(){
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banxu-my-shifts-'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banxu-navigation-'));
   // PORT is sourced from config. Ask the OS for a free loopback port and give it
   // to the isolated server immediately after the probe socket closes.
   require('./test/legacy-schedule')(dir,'TestPassword123');
@@ -181,8 +140,6 @@ async function testApi(){
     assert.equal(response.status,status,`${route}: ${JSON.stringify(value)}`);
     return {value,cookie:response.headers.get('set-cookie')?.split(';')[0]};
   }
-  const summary='my-shifts?day=2026-12-07&time=07:59';
-  const bind=(auth,accountId,personId,previous=null,calendar='team',status=200)=>req('shift-bindings',auth,{accountId,personId,previous},calendar,status);
   async function seed(scope,auth){
     const a=(await req('person',auth,{name:'同名',department:'甲组'},scope)).value.people.at(-1);
     const b=(await req('person',auth,{name:'同名',department:'乙组'},scope)).value.people.at(-1);
@@ -198,32 +155,14 @@ async function testApi(){
       child.once('exit',code=>{clearTimeout(timer);reject(Error('Server exited '+code));});
       child.stdout.once('data',()=>{clearTimeout(timer);resolve();});
     });
-    await req(summary,'',undefined,'team',401);
     admin=(await req('login','',{username:'admin',password:'TestPassword123'})).cookie;
     const create=async username=>(await req('accounts',admin,{action:'create',username,name:'同名',password:'ViewerPassword123',role:'viewer'})).value.accounts.find(a=>a.username===username);
     const v=await create('viewer1'),o=await create('viewer2');
     await req('calendars',admin,{action:'share',id:'team',name:'原团队日历',members:[{accountId:v.id,role:'view'},{accountId:o.id,role:'view'}]});
     viewer=(await req('login','',{username:v.username,password:'ViewerPassword123'})).cookie;
     other=(await req('login','',{username:o.username,password:'ViewerPassword123'})).cookie;
-    assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
-    await req('my-shifts?day=2026-02-30&time=07:59',viewer,undefined,'team',400);
-    await req('my-shifts?day=2026-12-07&time=24:00',viewer,undefined,'team',400);
-    const {a,b}=await seed('team',admin);
-    await bind(viewer,v.id,a.id,null,'team',403);
-    await req('shift-bindings',viewer,undefined,'team',403);
-    await bind(admin,v.id,a.id);
-    await bind(admin,o.id,a.id,null,'team',409);
-    await bind(admin,v.id,b.id,null,'team',409);
-    const personal=(await req(summary,viewer)).value;
-    assert.equal(personal.today.length,1);
-    assert.equal(personal.today[0].note,'个人备注');
-    assert.equal(personal.next[0].shift,'日班');
-    assert.doesNotMatch(JSON.stringify(personal),/不该出现|personId|username|salt/);
-    assert.deepEqual((await req(summary+'&accountId='+v.id,other)).value.calendars,[]);
-    assert.equal((await req('data',viewer)).value.account.hasMyShifts,true);
     await req('accounts',admin,{action:'status',id:o.id,active:false});
-    await req(summary,other,undefined,'team',401);
-    await bind(admin,o.id,b.id,null,'team',400);
+    await req('data',other,undefined,'team',401);
     const privateCalendar=(await req('calendars',viewer,{action:'create',name:'Viewer private',includeSelf:false})).value.calendar.id;
     assert.equal((await req('data',viewer)).value.account.defaultCalendarId,null);
     await req('preferences','',{defaultCalendarId:'team'},'team',401);
@@ -289,32 +228,24 @@ async function testApi(){
     assert.equal(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'),beforeGroupConflict);
     const testDates=(await req('data',viewer,undefined,privateCalendar)).value.entries.filter(e=>e.date.startsWith('2090-'));
     for(const e of testDates)await req('entry',viewer,{action:'delete',id:e.id},privateCalendar);
-    await bind(admin,v.id,p.a.id,null,privateCalendar,404);
-    await bind(viewer,v.id,p.a.id,null,privateCalendar);
-    assert.equal((await req(summary,viewer)).value.today.length,2);
     const {name:backup}= (await req('backups/create',viewer,{calendarId:privateCalendar})).value;
     const {value:backupFile}=await req('backups/download?name='+backup,viewer);
     assert.equal('shiftBindings' in backupFile.data,false);
     assert.equal('accounts' in backupFile.data,false);
     await req('backups/restore',viewer,{name:backup,currentPassword:'ViewerPassword123',confirm:true});
     assert.equal((await req('data',viewer)).value.account.defaultCalendarId,privateCalendar);
-    assert.equal((await req(summary,viewer)).value.today.length,2);
     await req('person',viewer,{action:'delete',id:p.b.id},privateCalendar,409);
     const unknown=await req('person',viewer,{action:'delete-typo',id:p.a.id,name:'不应改名'},privateCalendar,400);
     assert.equal(unknown.value.error,'不支持的人员操作');
     const preview=(await req('person',viewer,{action:'delete-preview',id:p.a.id},privateCalendar)).value;
     assert.equal(preview.person.name,p.a.name);
     await req('person',viewer,{action:'force-delete',id:p.a.id,confirm:true,signature:preview.signature},privateCalendar);
-    assert.equal((await req('shift-bindings',viewer,undefined,privateCalendar)).value.accounts[0].personId,null);
     const shared=(await req('calendars',admin,{action:'create',name:'Shared test',kind:'team',includeSelf:false,members:[{accountId:v.id,role:'edit'}]})).value.calendar.id;
-    const sharedPeople=await seed(shared,admin);
-    await bind(viewer,v.id,sharedPeople.a.id,null,shared,403);
+    await seed(shared,admin);
     await req('calendars',viewer,{action:'delete-preview',id:shared},shared,404);
     await req('calendars',viewer,{action:'delete',id:shared,confirm:true},shared,404);
     await req('calendars',admin,{action:'delete',id:'team',confirm:true},'team',409);
     await req('calendars',admin,{action:'delete-preview',id:privateCalendar},'team',404);
-    await bind(admin,v.id,sharedPeople.a.id,null,shared);
-    assert.equal((await req(summary,viewer)).value.calendars.length,2);
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
     assert.equal((await req('data',viewer,undefined,shared)).value.calendar.canEdit,false);
     await req('entry',viewer,{...multiDates,dates:['2090-01-30']},shared,403);
@@ -325,12 +256,7 @@ async function testApi(){
     assert.equal(fallback.value.calendar.id,'team');
     assert.equal(fallback.value.account.defaultCalendarId,'team');
     await req('calendars',admin,{action:'share',id:shared,name:'Shared test',members:[{accountId:v.id,role:'view'}]});
-    assert.equal((await req('data',viewer)).value.account.defaultCalendarId,'team');
-    assert.equal((await req(summary,viewer)).value.calendars.length,1);
-    await bind(admin,v.id,null,a.id);
-    assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
 
-    await bind(admin,v.id,sharedPeople.a.id,null,shared);
     await req('preferences',viewer,{defaultCalendarId:shared});
     await req('preferences',admin,{defaultCalendarId:shared});
     const calendarPreview=async(auth,id)=>(await req('calendars',auth,{action:'delete-preview',id})).value;
@@ -353,10 +279,8 @@ async function testApi(){
     assert.ok(!after.calendars.some(c=>c.id===shared));
     await req('data',viewer,undefined,shared,404);
     assert.equal((await req('data',viewer)).value.account.defaultCalendarId,'team');
-    assert.deepEqual((await req(summary,viewer)).value.calendars,[]);
     const stored=JSON.parse(fs.readFileSync(path.join(dir,'schedule.json'),'utf8'));
     assert.ok(!stored.calendarClearRecovery.some(point=>point.calendarId===shared));
-    assert.ok(!stored.accounts.some(account=>account.shiftBindings?.[shared]));
     await req('backups/download?name='+sharedBackup.name,admin);
     await req('backups/download?name='+sharedBackup.name,viewer,undefined,'team',404);
     const own=await calendarPreview(viewer,privateCalendar);
@@ -369,4 +293,4 @@ async function testApi(){
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
-testNavigation().then(testApi).then(()=>console.log('My shifts, defaults, manual dates, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});
+testNavigation().then(testApi).then(()=>console.log('Calendar defaults, manual dates, navigation and API checks passed')).catch(error=>{console.error(error);process.exitCode=1;});

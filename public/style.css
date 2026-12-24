@@ -37,7 +37,7 @@
 .follow-exceptions{margin-top:8px}.follow-exceptions summary{cursor:pointer;font-weight:600}.follow-exceptions .exclusion-table-scroll{margin-top:8px;max-height:300px}.follow-exceptions .exclusion-table td:last-child{white-space:normal;min-width:220px}.follow-exceptions .badge{display:inline-block;margin:2px 0}.follow-exceptions .exclusion-table{background:#fff;color:#43516b}
 .exclusion-batch-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 10px}.exclusion-batch-tools>span{margin-right:auto}.exclusion-batch-tools button:disabled{opacity:.45;cursor:not-allowed}.exclusion-list-dialog .exclusion-table th:first-child,.exclusion-list-dialog .exclusion-table td:first-child{width:34px;text-align:center;padding:7px}.exclusion-list-dialog .exclusion-table input[type=checkbox]{width:16px;height:16px;vertical-align:middle;cursor:pointer}.exclusion-list-dialog .exclusion-table td:nth-child(5){white-space:normal;overflow-wrap:anywhere;max-width:240px}
 .batch-replace-removals{margin-top:12px;padding:10px;border:1px solid #ecd3b1;border-radius:8px;background:#fff9ef}.batch-replace-removals>b{display:block;margin-bottom:8px;color:#a96018}.batch-replace-removals .exclusion-table{background:#fff}
-.month-picker-field{position:relative;display:inline-flex;align-items:center}.month-picker-field input[type=month]{padding-right:36px!important;cursor:pointer}.month-picker-field input::-webkit-calendar-picker-indicator{display:none}.month-picker-trigger{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:29px;height:29px;display:grid;place-items:center;border-radius:5px;color:#64748b;padding:4px}.month-picker-trigger:hover{background:#edf1ff;color:var(--accent)}.month-picker-trigger svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.month-picker-trigger:active{transform:translateY(-50%)}#monthPickerDialog{width:min(380px,calc(100% - 24px));padding:0;border:1px solid var(--border);border-radius:13px;background:#fff;box-shadow:0 16px 48px #18284030}#monthPickerDialog::backdrop{background:#18284050}.month-picker-panel{padding:20px}.month-picker-year-nav{display:flex;align-items:center;gap:10px;margin:12px 0 15px}.month-picker-year-nav select{flex:1;text-align:center;font-weight:700}.month-picker-year-nav button:disabled{opacity:.35;cursor:not-allowed}.month-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.month-picker-option{padding:12px 5px;border:1px solid var(--border);border-radius:7px;font-weight:600}.month-picker-option:hover{background:#edf1ff;border-color:#c7d3ff;color:var(--accent)}.month-picker-option.current{border-color:#b1c6fa;color:#3159d0}.month-picker-option.active{background:var(--accent);border-color:var(--accent);color:#fff}.month-picker-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px}
+.month-picker-field{position:relative;display:inline-flex;align-items:center}.month-picker-field input[type=month]{padding-right:36px!important;cursor:pointer}.month-picker-field input::-webkit-calendar-picker-indicator{display:none}.month-picker-trigger{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:29px;height:29px;display:grid;place-items:center;border-radius:5px;color:#64748b;padding:4px}.month-picker-trigger:hover{background:#edf1ff;color:var(--accent)}.month-picker-trigger svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.month-picker-trigger:active{transform:translateY(-50%)}#monthPickerDialog{width:min(380px,calc(100% - 24px));padding:0;border:1px solid var(--border);border-radius:13px;background:#fff;box-shadow:0 16px 48px #18284030}#monthPickerDialog::backdrop{background:#18284050}.month-picker-panel{padding:20px}.month-picker-year-nav{display:flex;align-items:center;gap:10px;margin:12px 0 15px}.month-picker-year-nav #monthPickerYear{flex:1;text-align:center;font-weight:700;font-size:15px;color:#254b97}.month-picker-year-nav .icon:disabled{opacity:.35;cursor:not-allowed}.month-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.month-picker-option{padding:12px 5px;border:1px solid var(--border);border-radius:7px;font-weight:600}.month-picker-option:hover{background:#edf1ff;border-color:#c7d3ff;color:var(--accent)}.month-picker-option.current{border-color:#b1c6fa;color:#3159d0}.month-picker-option.active{background:var(--accent);border-color:var(--accent);color:#fff}.month-picker-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px}
 .smart-matrix .previous-preview-date,.smart-matrix .previous-preview-cell{background:#f0f4fb;border-right:3px solid #a7bce6;min-width:56px;color:#52688e}.smart-matrix .previous-preview-date{font-size:11px;line-height:1.35}.previous-preview-cell span{display:inline-block;border-radius:4px;padding:3px 5px}.smart-matrix .previous-preview-empty{color:#9ba8ba;font-weight:400}
 .follow-group-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:14px 0 4px;padding:12px;border:1px solid #dce5f4;border-radius:8px;background:#f8faff;font-size:12px;color:#42536c}.follow-group-legend>div{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.follow-group-legend>div>span:last-child{overflow-wrap:anywhere}.follow-group-badge{display:inline-block;width:max-content;border-radius:4px;padding:3px 6px;font-size:11px;line-height:1.2;font-weight:700;color:var(--follow-ink);background:var(--follow-bg);border:1px solid var(--follow-ink)}.smart-matrix .follow-group-name{vertical-align:middle;background:#f8faff}.follow-group-name .follow-group-badge{display:block;margin-top:4px}.follow-color-0{--follow-ink:#245b9c;--follow-bg:#e7f0ff}.follow-color-1{--follow-ink:#8b4520;--follow-bg:#fff0de}.follow-color-2{--follow-ink:#14734e;--follow-bg:#dcf8ec}.follow-color-3{--follow-ink:#6942a4;--follow-bg:#f0e7ff}.follow-color-4{--follow-ink:#a43f6e;--follow-bg:#fde7f0}.follow-color-5{--follow-ink:#216b75;--follow-bg:#dff5f8}.follow-color-6{--follow-ink:#715707;--follow-bg:#fff4ce}.follow-color-7{--follow-ink:#9c3333;--follow-bg:#ffe7e7}.follow-color-8{--follow-ink:#415c37;--follow-bg:#e7f3df}.follow-color-9{--follow-ink:#48536b;--follow-bg:#e8edf7}
 .preview-table-wrap{background:#fff}.preview-table-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;margin-bottom:10px;background:#f7f9fc;border:1px solid var(--border);border-radius:8px;font-size:12px;color:#52647e}.preview-table-controls label{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap;font-size:12px}.preview-table-controls select{width:auto;padding:6px 10px;min-width:86px;font-size:12px}.preview-pagination{display:flex;align-items:center;gap:8px}.preview-table-controls button{padding:6px 10px;white-space:nowrap;font-size:12px}.preview-table-controls button:disabled{opacity:.4;cursor:not-allowed}.preview-page-status{min-width:112px;text-align:center;font-variant-numeric:tabular-nums}.preview-table-note{color:#7b8a9e;margin-left:auto}.preview-fullscreen{margin-left:auto}.smart-matrix tr[hidden]{display:none!important}.preview-table-wrap:fullscreen,.preview-table-wrap.preview-expanded{box-sizing:border-box;display:flex;flex-direction:column;width:100%;height:100%;padding:16px;background:#fff}.preview-table-wrap.preview-expanded{position:fixed;inset:0;z-index:10000}.preview-table-wrap:fullscreen .smart-matrix-scroll,.preview-table-wrap.preview-expanded .smart-matrix-scroll{flex:1;min-height:0;max-height:none}.preview-table-wrap:fullscreen .smart-matrix,.preview-table-wrap.preview-expanded .smart-matrix{width:100%}.preview-table-wrap:fullscreen .preview-table-controls,.preview-table-wrap.preview-expanded .preview-table-controls{flex:none}.preview-table-wrap:fullscreen::backdrop{background:#fff}
@@ -94,8 +94,6 @@
 .backup-restore-summary{padding:11px 13px;border-radius:9px;background:#edf3ff;color:#344c73;font-size:13px}
 .backup-form .backup-confirm{background:#fff9f6}
 .backup-form #backupPasswords[hidden],.backup-form #backupRestorePassword[hidden],.backup-form #backupRestoreTargetField[hidden]{display:none}
-.app-version{color:#596981;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.login-panel .app-version{display:block;margin-top:12px;text-align:center}
 .audit-list-heading label{display:flex;align-items:center;gap:8px;margin:0;color:#43546e}
 .audit-list-heading select{width:auto;min-width:140px}
 .audit-row{display:grid;grid-template-columns:minmax(140px,1.1fr) minmax(110px,.85fr) minmax(135px,1fr) max-content;align-items:center;gap:14px;padding:13px 20px;border-top:1px solid var(--border)}
@@ -209,7 +207,6 @@
 .startup h1{margin:0 0 8px}
 .startup p{margin:0 0 12px}
 .startup a{display:inline-block;color:var(--accent);padding:8px 0}
-.startup .app-version{display:block;margin-top:10px}
 .calendar-filter-toggle,.mobile-day-roster{display:none}
 
 .sidebar-action-icon{display:inline-grid;place-items:center;width:18px;height:18px;flex:none;font-size:17px;line-height:1}
@@ -473,23 +470,6 @@
   .mobile-navigation[open]{animation:none}
 }
 
-/* Personal roster: compact cards and a week list instead of a wide calendar. */
-.my-shift-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
-.my-shift-summary .settings-panel,.my-shift-week,.my-shift-empty{min-width:0}
-.my-shift-week-list,.my-shift-list{list-style:none;padding:0;margin:0}
-.my-shift-line{min-width:0;padding:10px 0}
-.my-shift-line+.my-shift-line{border-top:1px solid var(--border)}
-.my-shift-line-title,.my-shift-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 9px;overflow-wrap:anywhere}
-.my-shift-line-title strong{font-size:15px}
-.my-shift-meta,.my-shift-placeholder,.my-shift-source,.my-shift-date span{color:#566781;font-size:13px}
-.my-shift-meta{margin-top:4px}
-.my-shift-note{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 0;color:#465775}
-.my-shift-placeholder{margin:8px 0}
-.my-shift-day{display:grid;grid-template-columns:minmax(96px,.3fr) minmax(0,1fr);gap:10px;padding:8px 10px;border-top:1px solid var(--border)}
-.my-shift-day .my-shift-line:first-child{padding-top:4px}
-.my-shift-date{display:grid;align-content:start;gap:4px;padding-top:4px}
-.my-shift-current{background:#edf4ff;border-radius:8px}
-.my-shift-source{margin:10px 0 0;overflow-wrap:anywhere}
 /* Manual schedule: keep mode, selection and summary distinct. */
 #modal:has(.manual-batch,.swap-picker){width:min(720px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden}
 #modal:has(.manual-batch,.swap-picker) #modalForm{display:flex;flex-direction:column;max-height:calc(100dvh - 26px)}
@@ -585,14 +565,6 @@
   #calendarStatsCards .stat-icon{display:none}
 }
 
-.mobile-my-shifts{margin-left:auto;min-height:42px}
-.mobile-my-shifts.active{color:#244eac;background:#edf4ff;border-color:#bcd1f6}
-@media(max-width:600px){
-  .my-shift-summary{grid-template-columns:1fr;gap:10px;margin-bottom:10px}
-  .my-shift-day{grid-template-columns:86px minmax(0,1fr);padding-inline:8px;gap:8px}
-  #refreshMyShifts{min-height:42px}
-  .app>main>.my-shifts-header{display:none}
-}
 
 /* Keep the full year and month readable regardless of browser language. */
 .month-picker-field input[type=month]{width:136px;color:transparent}
@@ -697,4 +669,24 @@
   .calendar-tools-panel .settings-actions button,.calendar-file-actions button{font-size:13px;padding:10px 4px}
   .calendar-tools-panel .settings-actions button:only-child{grid-column:1/-1}
   .calendar-card-actions [data-export-calendar]{min-height:36px}
+}
+
+
+.settings-version{margin:20px 0 0;font-size:13px;color:#61728b;font-variant-numeric:tabular-nums}
+.date-field{display:flex;min-width:0;align-items:center}
+.date-field input[readonly]{width:100%;min-width:0;cursor:pointer;padding-right:38px;margin:0;font-variant-numeric:tabular-nums}
+.date-field .month-picker-trigger{margin:0}
+#holidayYearInput{width:118px;color:transparent}
+#holidayYearInput+.month-picker-value{font-weight:600}
+#monthPickerYear:disabled{opacity:1;cursor:default;background:none;color:#243654}
+#monthPickerGrid button:disabled,#monthPickerToday:disabled{opacity:.34;cursor:not-allowed;background:none}
+.date-picker-days .manual-date.current:not(.active){color:var(--accent);box-shadow:inset 0 0 0 1px #b5c8ff}
+.date-picker-days .manual-date{min-height:40px;font-variant-numeric:tabular-nums}
+.date-field input:focus-visible,#monthPickerDialog button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.audit-list-heading .date-field{width:160px}
+@media(max-width:720px){
+  .calendar-tools-panel .settings-actions #clearCalendarData{grid-column:1/-1}
+  .holiday-status-header .holiday-controls{display:grid;grid-template-columns:auto minmax(0,1fr) auto;width:100%;gap:8px}
+  .holiday-controls #holidayYearInput{width:100%}
+  .holiday-controls #holidayRefresh,.holiday-controls #holidaySync{grid-column:1/-1}
 }

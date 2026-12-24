@@ -81,9 +81,9 @@ async function test(){
     await admin('note',{date:'2026-12-08',note:'越权'},calendarId,403);
     const info=await viewer('data');
     assert.equal(info.accounts,undefined);
+    assert.ok(!('hasMyShifts' in info.account));
     assert.equal(info.calendar.members,undefined);
     assert.equal(info.calendar.memberCount,1);
-    assert.deepEqual((await viewer('shift-bindings',undefined,calendarId)).accounts.map(a=>a.id),[viewerId]);
     assert.deepEqual(await issue('list'),{pending:[],grants:[{id:first.id,label:'第一份',role:'view'}]});
     await issue('remove',{id:first.id},409);
     await issue('remove',{id:first.id,confirm:true});
@@ -122,7 +122,6 @@ async function test(){
     assert.equal(migrated.calendar.canManage,true);assert.equal(migrated.calendar.id,'team');
     assert.deepEqual(migrated.calendar.members,members);
     assert.equal((await login(viewer,'viewer')).calendar.canEdit,false);
-    assert.equal((await viewer('data')).account.hasMyShifts,true);
     const share=members=>admin('calendars',{action:'share',id:'team',name:'旧值班表',members},'team');
     await share([{accountId:viewerId,role:'edit'}]);
     assert.equal((await viewer('data',undefined,'team')).calendar.canEdit,true);
@@ -130,7 +129,6 @@ async function test(){
     await viewer('calendars',{action:'delete-preview',id:'team'},'team',404);
     await share([]);
     assert.equal((await viewer('data')).calendar,null);
-    assert.equal((await viewer('data')).account.hasMyShifts,false);
     await viewer('data',undefined,'team',404);
     await viewer('note',{date:'2026-12-08',note:'禁止写入'},'team',404);
     await admin('accounts',{action:'create',username:'newuser',role:'viewer',name:'新成员',password},'team');
@@ -185,7 +183,6 @@ async function test(){
     assert.notEqual(copy.calendar.id,source);
     assert.equal(copy.calendar.canManage,true);
     assert.equal(copy.calendar.memberCount,0);
-    assert.equal(copy.account.hasMyShifts,false);
     for(const [key,value] of Object.entries(portable.data))assert.deepEqual(copy[key],value);
     const duplicate=await viewer('calendar-import',portable);
     assert.equal(duplicate.calendar.name,portable.name+'（2）');
