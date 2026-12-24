@@ -152,9 +152,9 @@ function scopeFor(account,calendarId){
   if(!calendar)return null;
   const owner=calendar.ownerId===account.id,shared=calendar.kind==='team',member=shared&&calendar.members?.find(m=>m.accountId===account.id);
   if(!owner&&!member)return null;
-  return {id:calendar.id,name:calendar.name,kind:shared?'team':'private',canEdit:owner||member?.role==='edit',canManage:owner,createdAt:calendar.createdAt,...(shared&&owner?{members:calendar.members||[]}:{}),data:scheduleData(calendarId===TEAM_CALENDAR?db:calendar.data)};
+  return {id:calendar.id,name:calendar.name,kind:shared?'team':'private',canEdit:owner||member?.role==='edit',canManage:owner,createdAt:calendar.createdAt,...(owner?{memberCount:calendar.members?.length||0}:{}),...(owner&&account.role==='admin'?{members:calendar.members||[]}:{}),data:scheduleData(calendarId===TEAM_CALENDAR?db:calendar.data)};
 }
-function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(members?{members}:{})};}
+function calendarInfo(scope){const {id,name,kind,canEdit,canManage,createdAt,members,memberCount}=scope;return {id,name,kind,canEdit,canManage:!!canManage,createdAt,...(memberCount!==undefined?{memberCount}:{}),...(members?{members}:{})};}
 function availableCalendars(account){return storedCalendars().map(c=>scopeFor(account,c.id)).filter(Boolean).map(calendarInfo);}
 function validCalendarMembers(members,ownerId){return Array.isArray(members)&&new Set(members.map(m=>m?.accountId)).size===members.length&&members.every(m=>m&&m.accountId!==ownerId&&['view','edit'].includes(m.role)&&db.accounts.some(a=>a.id===m.accountId&&a.active));}
 function personalShiftScopes(account){
@@ -166,7 +166,8 @@ function personalShiftScopes(account){
   });
 }
 function canManageShiftBindings(account,scope){return !!scope?.canManage;}
-function bindableAccounts(scope){
+function bindableAccounts(scope,actor){
+  if(actor&&actor.role!=='admin')return [actor];
   const calendar=storedCalendars().find(c=>c.id===scope.id);
   const ids=calendar&&new Set([calendar.ownerId,...(calendar.kind==='team'?(calendar.members||[]).map(m=>m.accountId):[])]);
   // Include disabled accounts so existing bindings can still be removed.
@@ -210,6 +211,66 @@ function pruneRestoredShiftBindings(restored){
 function firstCalendarId(account,source=db){
   return storedCalendars(source).find(c=>c.ownerId===account.id||c.kind==='team'&&c.members?.some(m=>m.accountId===account.id))?.id??null;
 }
+function updateCalendar(calendarId,changes){
+  if(calendarId===TEAM_CALENDAR)return {...db,teamCalendar:{...db.teamCalendar,...changes}};
+  return {...db,calendars:db.calendars.map(c=>c.id===calendarId?{...c,...changes}:c)};
+}
+function inviteDigest(token){
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+function calendarInvitations(account,b,res,audit){
+  const now=Date.now();
+  const pending=(db.calendarInvites||[]).filter(item=>item.expiresAt>now);
+  const fail=(status,error)=>json(res,status,{error});
+  const commit=next=>{save(next);db=next;};
+  if(!['preview','accept','list','create','revoke','remove'].includes(b?.action))return fail(400,'无效的邀请操作');
+  audit.action=b.action;
+  if(b.action==='preview'||b.action==='accept'){
+    const digest=typeof b.token==='string'&&/^[a-f0-9]{64}$/.test(b.token)?inviteDigest(b.token):null;
+    const invite=pending.find(item=>item.digest===digest);
+    const calendar=invite&&storedCalendars().find(c=>c.id===invite.calendarId&&c.ownerId===invite.ownerId);
+    if(!calendar||!db.accounts.some(a=>a.id===calendar.ownerId&&a.active))return fail(404,'邀请链接无效、已过期或已被使用');
+    audit.calendarId=calendar.id;
+    if(calendar.ownerId===account.id)return fail(409,'这是你创建的日历，请将邀请链接发给其他人');
+    if(calendar.members?.some(m=>m.accountId===account.id))return fail(409,'你已经加入了这本日历');
+    if(b.action==='preview')return json(res,200,{name:calendar.name,role:invite.role,expiresAt:invite.expiresAt});
+    if(b.confirm!==true||b.accountId!==account.id)return fail(409,'请使用当前登录账号确认加入');
+    const member={accountId:account.id,role:invite.role,invitationId:invite.id,label:invite.label};
+    const next=updateCalendar(calendar.id,{kind:'team',members:[...(calendar.members||[]),member]});
+    next.calendarInvites=pending.filter(item=>item.id!==invite.id);
+    commit(next);
+    return json(res,200,publicData(account,calendar.id));
+  }
+  const calendar=storedCalendars().find(c=>c.id===b.calendarId&&c.ownerId===account.id);
+  if(!calendar)return fail(404,'日历不存在或你不是所有者');
+  audit.calendarId=calendar.id;
+  const mine=pending.filter(item=>item.calendarId===calendar.id&&item.ownerId===account.id);
+  if(b.action==='list'){
+    // An invitation receipt identifies the grant, never the accepting account.
+    const grants=(calendar.members||[]).filter(m=>m.invitationId).map(m=>({id:m.invitationId,role:m.role,label:m.label}));
+    return json(res,200,{pending:mine.map(({id,role,label,expiresAt})=>({id,role,label,expiresAt})),grants});
+  }
+  if(b.action==='create'){
+    if(!['view','edit'].includes(b.role))return fail(400,'请选择有效的共享权限');
+    if(mine.length>=50)return fail(409,'待使用的链接已达 50 条，请先撤销不需要的链接');
+    const token=crypto.randomBytes(32).toString('hex');
+    const item={id:id(),calendarId:calendar.id,ownerId:account.id,role:b.role,label:clean(b.label,30),
+      expiresAt:now+86400000,digest:inviteDigest(token)};
+    commit({...db,calendarInvites:[...pending,item]});
+    return json(res,200,{token,id:item.id,expiresAt:item.expiresAt});
+  }
+  if(b.action==='revoke'){
+    if(!mine.some(item=>item.id===b.id))return fail(404,'该邀请已失效或已被使用');
+    commit({...db,calendarInvites:pending.filter(item=>item.id!==b.id)});
+  }else{
+    const member=calendar.members?.find(m=>m.invitationId&&m.invitationId===b.id);
+    if(!member||b.confirm!==true)return fail(409,'请重新核对并确认解除共享');
+    const next=updateCalendar(calendar.id,{members:calendar.members.filter(m=>m!==member)});
+    next.accounts=db.accounts.map(a=>a.id===member.accountId?removeCalendarAccess(a,calendar.id,next):a);
+    commit(next);
+  }
+  return json(res,200,{ok:true});
+}
 function loginCalendar(account){
   const calendarId=account.defaultCalendarId;
   return typeof calendarId==='string'&&scopeFor(account,calendarId)?calendarId:firstCalendarId(account);
@@ -246,6 +307,13 @@ const server=http.createServer(async(req,res)=>{
     }
     const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});audit.account=account;
     if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});}
+    if(p==='/api/calendar-invites'){
+      if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+      const body=await read(req);
+      account=currentAccount(t);
+      if(!account)return json(res,401,{error:'请先登录'});
+      return calendarInvitations(account,body,res,audit);
+    }
     if(p==='/api/audit'){
       if(account.role!=='admin'||!account.owner)return json(res,403,{error:'仅系统所有者可查看审计日志'});
       if(req.method!=='GET')return json(res,405,{error:'请求方式不正确'});
@@ -338,6 +406,7 @@ const server=http.createServer(async(req,res)=>{
           if (b.name) audit.snapshot = b.name;
           const next=deployment.restoreBackup(file,b.password??'',db,calendar?.id);
           deployment.createSnapshot(root,db,b.password||b.currentPassword,undefined,calendar);
+          if(!calendar)delete next.calendarInvites;
           migrateTeam(next);
           next.accounts=pruneRestoredShiftBindings(next);
           save(next);db=next;
@@ -388,14 +457,14 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/api/shift-bindings'){
       if(!canManageShiftBindings(account,scope))return json(res,403,{error:'仅当前日历所有者可管理绑定'});
       if(req.method==='GET'){
-        const accounts=bindableAccounts(scope).map(a=>({id:a.id,name:a.name,username:a.username,active:a.active,personId:myShifts.personIdFor(a,scope.id)}));
+        const accounts=bindableAccounts(scope,account).map(a=>({id:a.id,name:a.name,username:a.username,active:a.active,personId:myShifts.personIdFor(a,scope.id)}));
         return json(res,200,{accounts});
       }
       if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
       const b=await read(req);
       account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});
       scope=scopeFor(account,calendarId);if(!scope||!canManageShiftBindings(account,scope))return json(res,403,{error:'无权管理此日历的绑定'});
-      const target=bindableAccounts(scope).find(a=>a.id===b?.accountId);
+      const target=bindableAccounts(scope,account).find(a=>a.id===b?.accountId);
       if(!target)return json(res,404,{error:'找不到有权访问此日历的账号'});
       if(myShifts.personIdFor(target,scope.id)!==b.previous)return json(res,409,{error:'绑定已变更，请关闭窗口后重试'});
       if(b.personId!==null){
@@ -465,6 +534,7 @@ const server=http.createServer(async(req,res)=>{
         if(b.confirm!==true||b.signature!==signature)return json(res,409,{error:'尚未确认或日历内容已变化，请重新打开删除窗口核对'});
         const next={...db,calendars:db.calendars.filter(c=>c.id!==target.id),
           ...(target.id===TEAM_CALENDAR?{teamCalendar:null,...blankSchedule()}:{}),
+          ...(db.calendarInvites?{calendarInvites:db.calendarInvites.filter(invite=>invite.calendarId!==target.id)}:{}),
           calendarClearRecovery:points.filter(point=>point.calendarId!==target.id)};
         next.accounts=db.accounts.map(a=>removeCalendarAccess(a,target.id,next));
         save(next);db=next;
@@ -475,17 +545,28 @@ const server=http.createServer(async(req,res)=>{
       if(storedCalendars().some(c=>c.ownerId===account.id&&c.name===name&&!(['rename','share'].includes(b.action)&&c.id===b.id)))return json(res,409,{error:'你已经有同名日历'});
       if(b.action==='create'){
         if(db.calendars.filter(c=>c.ownerId===account.id).length>=50)return json(res,400,{error:'每个账号最多建立50个日历'});
-        const shared=b.kind==='team';if(shared&&account.role!=='admin')return json(res,403,{error:'仅管理员可以创建团队日历'});
+        const shared=b.kind==='team'||b.members!==undefined;
+        if(shared&&b.members===undefined)b.members=[];
+        if(shared&&account.role!=='admin'&&b.members?.length)return json(res,403,{error:'请使用邀请链接添加共享成员'});
         if(shared&&!validCalendarMembers(b.members,account.id))return json(res,400,{error:'请选择有效且已启用的共享成员及权限'});
         const calendar={id:id(),ownerId:account.id,name,kind:shared?'team':'private',...(shared?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{}),createdAt:new Date().toISOString(),data:emptyCalendar(account,b.includeSelf!==false)};
         const next={...db,calendars:[...db.calendars,calendar]};save(next);db=next;return json(res,200,publicData(account,calendar.id));
       }else if(b.action==='rename'||b.action==='share'){
         const calendar=storedCalendars().find(c=>c.id===b.id&&c.ownerId===account.id);if(!calendar)return json(res,404,{error:'日历不存在或无访问权限'});
-        if(b.action==='share'&&(calendar.kind!=='team'||account.role!=='admin'))return json(res,403,{error:'仅团队日历创建者可管理共享成员'});
+        if(b.action==='share'&&account.role!=='admin')return json(res,403,{error:'仅日历所有者为管理员时可直接指定成员'});
+        if(b.action==='share'&&b.previous!==undefined&&JSON.stringify(b.previous)!==JSON.stringify(calendar.members||[])){
+          return json(res,409,{error:'共享成员已变化，请刷新后再修改'});
+        }
         if(b.action==='share'&&!validCalendarMembers(b.members,account.id))return json(res,400,{error:'请选择有效且已启用的共享成员及权限'});
-        const changes={name,...(b.action==='share'?{members:b.members.map(m=>({accountId:m.accountId,role:m.role}))}:{})};
-        const next=calendar.id===TEAM_CALENDAR?{...db,teamCalendar:{...db.teamCalendar,...changes}}:
-          {...db,calendars:db.calendars.map(c=>c.id===calendar.id?{...c,...changes}:c)};
+        const changes={name};
+        if(b.action==='share'){
+          changes.kind='team';
+          changes.members=b.members.map(({accountId,role})=>{
+            const previous=calendar.members?.find(m=>m.accountId===accountId);
+            return {...previous,accountId,role};
+          });
+        }
+        const next=updateCalendar(calendar.id,changes);
         if(b.action==='share'){
           const sharedIds=new Set([calendar.ownerId,...b.members.map(m=>m.accountId)]);
           next.accounts=db.accounts.map(a=>{

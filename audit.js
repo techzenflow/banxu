@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { version } = require('./package.json');
 
 const routes = new Set([
-  'accounts', 'audit', 'backups', 'backups/create', 'backups/download', 'backups/restore', 'backups/settings', 'calendars',
+  'accounts', 'audit', 'backups', 'backups/create', 'backups/download', 'backups/restore', 'backups/settings', 'calendars', 'calendar-invites',
   'calendar-clear-recovery', 'my-shifts', 'shift-bindings', 'data', 'demo-clear', 'entry', 'overtime', 'holidays/sync', 'login', 'logout', 'note', 'password', 'preferences',
   'people-batch', 'people-bulk', 'person', 'schedule-report', 'shift', 'smart/exclusions',
   'smart/follow-groups', 'smart/preview', 'smart/publish', 'smart/rest-groups', 'swap'

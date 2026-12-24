@@ -197,6 +197,10 @@ function verifyCalendarBackup(root,file){
 
 function encodeBackup(data,password='',sections=null,calendar=null) {
   if(typeof password!=='string'||password.length>200)throw new Error('备份密码不能超过200字符');
+  if(!calendar&&!sections&&data?.calendarInvites){
+    const {calendarInvites,...portable}=data;
+    data=portable;
+  }
   const envelope={format:'banxu-schedule-backup',version:calendar?3:sections?2:1,createdAt:new Date().toISOString(),encrypted:!!password};
   if (sections) envelope.sections = selectBackupSections(sections);
   if (calendar) envelope.calendar = backupCalendar(calendar);

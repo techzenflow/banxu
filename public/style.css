@@ -648,3 +648,34 @@
 @media(max-width:600px){
   .app>main>header:not(.settings-header):has(#calendarPicker[hidden]){display:none}
 }
+
+
+/* Calendar sharing */
+.calendar-card-actions.calendar-owner-tools{margin-top:0;border-top:1px solid var(--border);padding-top:10px;gap:4px 12px}
+.calendar-owner-tools .text-button{padding:6px 0;white-space:nowrap}
+#modal:has(.invitation-panel){width:min(530px,calc(100% - 24px))}
+#modal:has(.invitation-panel) #cancelModal{display:none}
+.invite-calendar-name,.invite-confirm{background:#f2f6ff;border-radius:10px;padding:12px 14px;margin:0 0 15px;font-weight:600;color:#254b97;overflow-wrap:anywhere}
+.invite-confirm{font-weight:400;line-height:1.7;color:#354760}
+.invite-confirm h3{margin:0 0 8px;color:#162c4d}
+.invite-confirm p{margin:10px 0}
+.invitation-panel label{margin:0;min-width:0}
+.invitation-panel input,.invitation-panel select{width:100%;min-width:0}
+.invite-fields,#inviteResult:not([hidden]){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px}
+.invitation-panel .muted-text{font-size:13px;line-height:1.65;margin:10px 0;color:#596b86}
+#generateInvite{width:100%}
+#inviteResult:not([hidden]){grid-template-columns:minmax(0,1fr) auto;align-items:end;margin-top:14px;gap:8px}
+#inviteResult small{grid-column:1/-1;color:#406096}
+#inviteUrl{font-size:13px}
+.invite-list-heading,.invite-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.invite-list-heading{border-top:1px solid var(--border);margin-top:18px;padding:14px 0 4px}
+#inviteRecords{max-height:220px;overflow:auto}
+.invite-row{padding:10px 0;font-size:14px;overflow-wrap:anywhere}
+.invite-row+.invite-row{border-top:1px solid var(--border)}
+.invite-row small{display:block;margin-top:4px;color:#596b86;font-size:12px}
+.invite-row button{white-space:nowrap;color:#b02f39}
+@media(max-width:480px){
+  .invite-fields{grid-template-columns:1fr}
+  .calendar-card-actions.calendar-owner-tools{gap:4px 10px}
+  .invite-row button,.calendar-owner-tools .text-button{min-height:36px}
+}
