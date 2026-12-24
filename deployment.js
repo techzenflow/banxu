@@ -222,39 +222,69 @@ function decodeBackup(file,password='') {
     return JSON.parse(Buffer.concat([decipher.update(Buffer.from(file.content,'base64')),decipher.final()]).toString('utf8'));
   } catch { throw new Error('备份密码错误或文件已损坏'); }
 }
-function validateRestore(data){
-  const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
-  const str=v=>typeof v==='string'&&v.length>0;
-  const records=(v,check)=>Array.isArray(v)&&v.every(x=>object(x)&&check(x));
-  const unique=v=>new Set(v.map(x=>x.id)).size===v.length;
-  const fail=()=>{throw new Error('备份数据结构不完整或无效');};
-  const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-  const time=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-  const textOrMissing=v=>v===undefined||typeof v==='string';
-  const distinct=v=>new Set(v).size===v.length;
-  function schedule(v){
-    if(!object(v)||!records(v.people,p=>str(p.id)&&str(p.name)&&typeof p.department==='string')||!records(v.shifts,s=>str(s.id)&&str(s.name)&&typeof s.start==='string'&&typeof s.end==='string')||!records(v.entries,e=>str(e.id)&&str(e.date)&&str(e.personId)&&str(e.shiftId))||!records(v.swaps,s=>str(s.id))||!Array.isArray(v.smartRoster)||!v.smartRoster.every(str)||!object(v.notes)||!object(v.smartMonths)||!Object.values(v.smartMonths).every(object)||!unique(v.people)||!unique(v.shifts)||!unique(v.entries))fail();
-    const people=new Set(v.people.map(p=>p.id)),shifts=new Set(v.shifts.map(s=>s.id));
-    if(v.overtime!==undefined&&(!records(v.overtime,e=>str(e.id)&&people.has(e.personId)&&date(e.date)&&
-      time(e.start)&&time(e.end)&&e.start!==e.end&&textOrMissing(e.note))||
-      !unique(v.overtime)||require('./overtime').overlaps(v.overtime)))fail();
-    const members=(ids,min)=>Array.isArray(ids)&&ids.length>=min&&distinct(ids)&&ids.every(id=>people.has(id));
-    const validEntry=e=>date(e.date)&&people.has(e.personId)&&shifts.has(e.shiftId)&&textOrMissing(e.note);
-    if(!v.shifts.every(s=>(s.start===''&&s.end==='')||(time(s.start)&&time(s.end)&&s.start!==s.end))||!v.entries.every(validEntry)||!distinct(v.entries.map(e=>JSON.stringify([e.date,e.personId])))||!members(v.smartRoster,0)||!Object.entries(v.notes).every(([day,note])=>date(day)&&typeof note==='string'))fail();
-    for(const k of ['smartExclusions','smartRestGroups','smartFollowGroups']){if(v[k]===undefined)v[k]=[];if(!records(v[k],r=>str(r.id))||!unique(v[k]))fail();}
-    if(!v.smartExclusions.every(r=>date(r.date)&&people.has(r.personId)&&Array.isArray(r.roles)&&r.roles.length>=1&&r.roles.length<=2&&distinct(r.roles)&&r.roles.every(role=>['white','night','rest'].includes(role)))||!v.smartRestGroups.every(g=>members(g.personIds,2))||!v.smartFollowGroups.every(g=>people.has(g.leaderId)&&members(g.followerIds,1)&&!g.followerIds.includes(g.leaderId)))fail();
-    for(const [month,meta] of Object.entries(v.smartMonths)){
-      if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!members(meta.roster,1))fail();
-      if(meta.weekends!==undefined&&!records(meta.weekends,w=>date(w.saturday)&&people.has(w.personId)))fail();
-      if(meta.roleShiftIds!==undefined&&(!object(meta.roleShiftIds)||!Object.values(meta.roleShiftIds).every(str)))fail();
-    }
-    for(const swap of v.swaps){
-      // Historical snapshots can retain shifts that have since been removed.
-      for(const side of ['before','after'])if(!records(swap[side],e=>date(e.date)&&str(e.personId)&&str(e.shiftId)))fail();
-    }
-    return v;
+const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const str=v=>typeof v==='string'&&v.length>0;
+const records=(v,check)=>Array.isArray(v)&&v.every(x=>object(x)&&check(x));
+const unique=v=>new Set(v.map(x=>x.id)).size===v.length;
+const fail=()=>{throw new Error('备份数据结构不完整或无效');};
+const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const time=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const textOrMissing=v=>v===undefined||typeof v==='string';
+const distinct=v=>new Set(v).size===v.length;
+function validateSchedule(v){
+  if(!object(v)||!records(v.people,p=>str(p.id)&&str(p.name)&&typeof p.department==='string')||!records(v.shifts,s=>str(s.id)&&str(s.name)&&typeof s.start==='string'&&typeof s.end==='string')||!records(v.entries,e=>str(e.id)&&str(e.date)&&str(e.personId)&&str(e.shiftId))||!records(v.swaps,s=>str(s.id))||!Array.isArray(v.smartRoster)||!v.smartRoster.every(str)||!object(v.notes)||!object(v.smartMonths)||!Object.values(v.smartMonths).every(object)||!unique(v.people)||!unique(v.shifts)||!unique(v.entries))fail();
+  const people=new Set(v.people.map(p=>p.id)),shifts=new Set(v.shifts.map(s=>s.id));
+  if(v.overtime!==undefined&&(!records(v.overtime,e=>str(e.id)&&people.has(e.personId)&&date(e.date)&&
+    time(e.start)&&time(e.end)&&e.start!==e.end&&textOrMissing(e.note))||
+    !unique(v.overtime)||require('./overtime').overlaps(v.overtime)))fail();
+  const members=(ids,min)=>Array.isArray(ids)&&ids.length>=min&&distinct(ids)&&ids.every(id=>people.has(id));
+  const validEntry=e=>date(e.date)&&people.has(e.personId)&&shifts.has(e.shiftId)&&textOrMissing(e.note);
+  if(!v.shifts.every(s=>(s.start===''&&s.end==='')||(time(s.start)&&time(s.end)&&s.start!==s.end))||!v.entries.every(validEntry)||!distinct(v.entries.map(e=>JSON.stringify([e.date,e.personId])))||!members(v.smartRoster,0)||!Object.entries(v.notes).every(([day,note])=>date(day)&&typeof note==='string'))fail();
+  for(const k of ['smartExclusions','smartRestGroups','smartFollowGroups']){if(v[k]===undefined)v[k]=[];if(!records(v[k],r=>str(r.id))||!unique(v[k]))fail();}
+  if(!v.smartExclusions.every(r=>date(r.date)&&people.has(r.personId)&&Array.isArray(r.roles)&&r.roles.length>=1&&r.roles.length<=2&&distinct(r.roles)&&r.roles.every(role=>['white','night','rest'].includes(role)))||!v.smartRestGroups.every(g=>members(g.personIds,2))||!v.smartFollowGroups.every(g=>people.has(g.leaderId)&&members(g.followerIds,1)&&!g.followerIds.includes(g.leaderId)))fail();
+  for(const [month,meta] of Object.entries(v.smartMonths)){
+    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!members(meta.roster,1))fail();
+    if(meta.weekends!==undefined&&!records(meta.weekends,w=>date(w.saturday)&&people.has(w.personId)))fail();
+    if(meta.roleShiftIds!==undefined&&(!object(meta.roleShiftIds)||!Object.values(meta.roleShiftIds).every(str)))fail();
   }
-  schedule(data);
+  for(const swap of v.swaps){
+    // Historical snapshots can retain shifts that have since been removed.
+    for(const side of ['before','after'])if(!records(swap[side],e=>date(e.date)&&str(e.personId)&&str(e.shiftId)))fail();
+  }
+  return v;
+}
+
+// Portable calendar files are user input. Only schedule fields may cross accounts.
+function importSchedule(input){
+  if(!object(input))fail();
+  const data=scheduleData(input);
+  if(Object.keys(input).some(key=>!Object.hasOwn(data,key)))fail();
+  validateSchedule(data);
+  // followReport.members holds scheduling statistics. Account membership is excluded by scheduleData above.
+  const forbidden=new Set(['__proto__','constructor','prototype','account','accountId','accounts','ownerId',
+    'username','operator','calendarInvites','shiftBindings','password','salt']);
+  function inspect(value,depth=0){
+    if(value===null||typeof value!=='object')return;
+    if(depth>16)fail();
+    for(const [key,item] of Object.entries(value)){
+      if(forbidden.has(key))fail();
+      if((key==='id'||key.endsWith('Id'))&&typeof item==='string'&&/[<>"'\x00-\x1f]/.test(item))fail();
+      inspect(item,depth+1);
+    }
+  }
+  inspect(data);
+  if(!unique(data.swaps)||data.shifts.some(s=>s.color!==undefined&&!['blue','green','purple','orange','gray'].includes(s.color)))fail();
+  if(data.swaps.some(r=>!textOrMissing(r.reason)||!textOrMissing(r.createdAt)))fail();
+  for(const [month,meta] of Object.entries(data.smartMonths)){
+    if(meta.month!==undefined&&meta.month!==month)fail();
+    for(const key of ['exclusions','restGroups','followGroups','whiteGroup','nightGroup']){
+      if(meta[key]!==undefined&&!Array.isArray(meta[key]))fail();
+    }
+  }
+  return data;
+}
+function validateRestore(data){
+  validateSchedule(data);
   if(!records(data.accounts,a=>str(a.id)&&str(a.username)&&str(a.name)&&str(a.salt)&&typeof a.password==='string'&&/^[a-f0-9]{128}$/.test(a.password)&&['admin','viewer'].includes(a.role)&&typeof a.active==='boolean')||!unique(data.accounts)||new Set(data.accounts.map(a=>a.username.trim().toLowerCase())).size!==data.accounts.length||!data.accounts.some(a=>a.active&&a.owner===true&&a.role==='admin')||!records(data.calendars,c=>str(c.id)&&str(c.name)&&(c.kind===undefined||['team','private'].includes(c.kind))&&data.accounts.some(a=>a.id===c.ownerId)&&object(c.data))||!unique(data.calendars))fail();
   const accountIds=new Set(data.accounts.map(a=>a.id));
   if(data.calendars.some(c=>c.id==='team'))fail();
@@ -265,7 +295,7 @@ function validateRestore(data){
        !records(team.members,m=>m.accountId!==team.ownerId&&accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||
        !distinct(team.members.map(m=>m.accountId)))fail();
   }
-  for(const c of data.calendars){c.kind??='private';schedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
+  for(const c of data.calendars){c.kind??='private';validateSchedule(c.data);if(c.members!==undefined&&(!records(c.members,m=>accountIds.has(m.accountId)&&['view','edit'].includes(m.role))||!distinct(c.members.map(m=>m.accountId))))fail();}
   return data;
 }
 function restoreBackup(file, password, current, targetCalendarId) {
@@ -338,4 +368,4 @@ function listSnapshots(root, requestedPage, calendarIds=null) {
   const pageItems=visible.slice(start,start+backupPageSize);
   return {files:calendarIds?pageItems:pageItems.map(describe),page,pageSize:backupPageSize,total:visible.length};
 }
-module.exports = {config, generateAdminPassword, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,snapshotCalendarId,calendarBackupSignature,verifyCalendarBackup,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};
+module.exports = {config, generateAdminPassword, initialPassword, clientAddress, cookie,lockDataDirectory,backup,encodeBackup,decodeBackup,validateRestore,importSchedule,restoreBackup,selectBackupSections,scheduleData,createSnapshot,snapshotPath,snapshotCalendarId,calendarBackupSignature,verifyCalendarBackup,listSnapshots,validBackupRetention,readBackupRetention,saveBackupRetention,expireSnapshots};

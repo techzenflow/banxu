@@ -4,12 +4,12 @@ const { randomUUID } = require('node:crypto');
 const { version } = require('./package.json');
 
 const routes = new Set([
-  'accounts', 'audit', 'backups', 'backups/create', 'backups/download', 'backups/restore', 'backups/settings', 'calendars', 'calendar-invites',
+  'accounts', 'audit', 'backups', 'backups/create', 'backups/download', 'backups/restore', 'backups/settings', 'calendars', 'calendar-invites', 'calendar-export', 'calendar-import',
   'calendar-clear-recovery', 'my-shifts', 'shift-bindings', 'data', 'demo-clear', 'entry', 'overtime', 'holidays/sync', 'login', 'logout', 'note', 'password', 'preferences',
   'people-batch', 'people-bulk', 'person', 'schedule-report', 'shift', 'smart/exclusions',
   'smart/follow-groups', 'smart/preview', 'smart/publish', 'smart/rest-groups', 'swap'
 ].map(route => '/api/' + route));
-const auditedReads = new Set(['/api/audit', '/api/backups', '/api/backups/download']);
+const auditedReads = new Set(['/api/audit', '/api/calendar-export', '/api/backups', '/api/backups/download']);
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
 const logName = /^audit-\d{4}-\d{2}-\d{2}\.jsonl$/;
 const auditPageSize = 40;

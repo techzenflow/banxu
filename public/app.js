@@ -42,9 +42,9 @@ async function api(path,body,calendarOverride){const scope=calendarOverride??act
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 function hideStartup(){const startup=$('#startup');if(startup)startup.hidden=true;}
 function showLogin(){stopMyShiftsTimer();closeMobileNavigation(false);closeDayDetailSheet();hideStartup();$('#app').hidden=true;$('#app').classList.add('hidden');$('#login').hidden=false;$('#login').classList.remove('hidden');if($('#monthPickerDialog').open)$('#monthPickerDialog').close();if($('#modal').open)$('#modal').close();if($('#swapDetailDialog').open)$('#swapDetailDialog').close();if($('#calendarStatsDialog').open)$('#calendarStatsDialog').close();data=null;activeCalendarId='';calendarSwitchVersion++;}
-function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarPicker').hidden=!data.calendar||page==='myshifts'||(settingsPages.includes(page)&&page!=='settings');$('#calendarScope').textContent=data.calendar?.canManage?(data.calendar.memberCount?'已共享':'仅自己'):canEditCalendar()?'可编辑':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
+function updateAccountHeader(){const a=data.account;$('#app').classList.toggle('viewer-mode',!canEditCalendar());$('#app').classList.toggle('account-viewer',!isAdmin());$('#account').textContent=a.username+' · '+roleName(a.role);$('#accountName').textContent=a.name;$('#accountAvatar').textContent=a.name.slice(0,1)||'用';const select=$('#calendarSelect');select.innerHTML=(data.calendars||[]).map(c=>`<option value="${esc(c.id)}" ${c.id===activeCalendarId?'selected':''}>${esc(c.name)}</option>`).join('');select.value=activeCalendarId;$('#calendarPicker').hidden=!data.calendar||page==='myshifts'||settingsPages.includes(page);$('#calendarScope').textContent=data.calendar?.canManage?(data.calendar.memberCount?'已共享':'仅自己'):canEditCalendar()?'可编辑':'只读';$('#calendarScope').className='scope-badge '+(data.calendar?.kind==='private'?'green':'blue');}
 function adoptCalendar(d){data=d;activeCalendarId=d.calendar?.id||'';smartSelection=null;smartPreview=null;smartMonth='';personFilter='';shiftFilter='';selected=today;month=from(today);view=defaultCalendarView(d.account);calendarFiltersOpen=false;updateAccountHeader();try{localStorage.setItem('calendar:'+d.account.id,activeCalendarId);}catch{}}
-async function switchCalendar(id){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go(page==='settings'?'settings':'calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
+async function switchCalendar(id,stayOnList=false){if(!data||id===activeCalendarId)return;const version=++calendarSwitchVersion,select=$('#calendarSelect');select.disabled=true;try{const next=await api('data',undefined,id);if(version!==calendarSwitchVersion)return;adoptCalendar(next);go(stayOnList?'calendars':'calendar');toast('已切换至 '+next.calendar.name);}catch(error){if(version===calendarSwitchVersion&&data){select.value=activeCalendarId;toast(error.message);}}finally{if(version===calendarSwitchVersion)select.disabled=false;}}
 function readWorkspace(){
   try{return JSON.parse(sessionStorage.getItem(workspaceKey))||{};}catch{return {};}
 }
@@ -102,7 +102,7 @@ async function restoreWorkspace(){
 $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#loginError').textContent='';try{await showApp(await api('login',Object.fromEntries(new FormData(e.target))));e.target.reset();}catch(err){$('#loginError').textContent=err.message;}});
 $('#logout').onclick=async()=>{try{await api('logout',{});}finally{try{sessionStorage.removeItem(workspaceKey);}catch{}showLogin();}};
 $('#quickAdd').onclick=()=>entryDialog(null,selected);
-$('#calendarSelect').onchange=e=>switchCalendar(e.target.value);
+$('#calendarSelect').onchange=e=>switchCalendar(e.target.value,page==='calendars');
 const mobileNavToggle=$('#mobileNavToggle');
 const mobileNavigation=$('#mobileNavigation');
 const sidebar=$('#app .sidebar');
@@ -195,7 +195,7 @@ function go(p){
   const inSettings=settingsPages.includes(p);
   $('#appHeader').classList.toggle('settings-header',inSettings);
   $('#appHeader').classList.toggle('my-shifts-header',p==='myshifts');
-  $('#calendarPicker').hidden=!data.calendar||p==='myshifts'||(inSettings&&p!=='settings');
+  $('#calendarPicker').hidden=!data.calendar||p==='myshifts'||inSettings;
   $('#headerActions').hidden=inSettings||p==='myshifts';
   const settingsNav=$('#settingsNav');
   if(settingsNav)settingsNav.hidden=!inSettings;
@@ -257,8 +257,8 @@ function myShiftsPage(){
       if(!isCurrent())return;
       hasResult=true;status.hidden=true;
       if(!model.calendars.length){
-        output.innerHTML=`<section class="settings-panel my-shift-empty"><h2>还未绑定排班人员</h2><p>请切换到自己管理的日历，在「设置 → 通用」绑定。</p><button type="button" class="secondary" id="myShiftSettings">打开设置</button></section>`;
-        $('#myShiftSettings').onclick=()=>go('settings');
+        output.innerHTML=`<section class="settings-panel my-shift-empty"><h2>还未绑定排班人员</h2><p>请切换到自己管理的日历，在「我的日历」绑定。</p><button type="button" class="secondary" id="myShiftSettings">我的日历</button></section>`;
+        $('#myShiftSettings').onclick=()=>go('calendars');
         return;
       }
       output.innerHTML=`<div class="my-shift-summary">
@@ -431,7 +431,7 @@ function swapTimeline(history){
     }).join('')}</ol>
   </section>`;
 }
-function swapDetails(e,editable=false){const history=swapHistory(e);if(!history.length)return '';return `<div class="swap-records">${swapTimeline(history)}${history.slice().reverse().map(({record},index)=>`<section class="swap-record"><div class="swap-record-head"><div class="swap-record-label">${history.length>1?`<span class="swap-record-step">第 ${history.length-index} 次</span>`:''}<span class="change-status">${record.type==='exchange'?'互换班次':'替班'}</span></div><small>${esc(new Date(record.createdAt).toLocaleString('zh-CN',{hour12:false}))}</small></div>${swapSourceText(record)?`<p class="swap-source-banner">${esc(swapSourceText(record))}</p>`:''}<div class="swap-record-caption">${record.type==='exchange'?'双方交换的班次':'被接替的班次'}</div>${record.before.map((before,i)=>{const after=record.after[i];return `<div class="swap-slot"><div class="swap-slot-time">${esc(before.date)} · ${esc(before.shiftName)} <span>${esc(time(before))}</span></div><div class="swap-slot-people"><div><small>原排班</small><b>${esc(before.personName)}</b></div><span class="swap-slot-arrow">→</span><div><small>调整后</small><b>${esc(after.personName)}</b></div></div>${before.note?`<p class="swap-slot-note">原班次备注：${esc(before.note)}</p>`:''}</div>`;}).join('')}<div class="swap-record-reason"><b>换班备注</b><p>${esc(record.reason||'无备注')}</p>${editable?`<button type="button" class="text-button" data-edit-swap="${esc(record.id)}">修改备注</button>`:''}</div><small class="swap-operator">操作人：${esc(record.operator)}</small></section>`).join('')}</div>`;}
+function swapDetails(e,editable=false){const history=swapHistory(e);if(!history.length)return '';return `<div class="swap-records">${swapTimeline(history)}${history.slice().reverse().map(({record},index)=>`<section class="swap-record"><div class="swap-record-head"><div class="swap-record-label">${history.length>1?`<span class="swap-record-step">第 ${history.length-index} 次</span>`:''}<span class="change-status">${record.type==='exchange'?'互换班次':'替班'}</span></div><small>${esc(new Date(record.createdAt).toLocaleString('zh-CN',{hour12:false}))}</small></div>${swapSourceText(record)?`<p class="swap-source-banner">${esc(swapSourceText(record))}</p>`:''}<div class="swap-record-caption">${record.type==='exchange'?'双方交换的班次':'被接替的班次'}</div>${record.before.map((before,i)=>{const after=record.after[i];return `<div class="swap-slot"><div class="swap-slot-time">${esc(before.date)} · ${esc(before.shiftName)} <span>${esc(time(before))}</span></div><div class="swap-slot-people"><div><small>原排班</small><b>${esc(before.personName)}</b></div><span class="swap-slot-arrow">→</span><div><small>调整后</small><b>${esc(after.personName)}</b></div></div>${before.note?`<p class="swap-slot-note">原班次备注：${esc(before.note)}</p>`:''}</div>`;}).join('')}<div class="swap-record-reason"><b>换班备注</b><p>${esc(record.reason||'无备注')}</p>${editable?`<button type="button" class="text-button" data-edit-swap="${esc(record.id)}">修改备注</button>`:''}</div><small class="swap-operator">操作人：${esc(record.operator||'未记录')}</small></section>`).join('')}</div>`;}
 function showSwapDetails(e){closeDayDetailSheet(true);const dialog=$('#swapDetailDialog'),hasSwap=!!latestSwap(e),editable=canEditCalendar();$('#swapDetailTitle').textContent=hasSwap?'换班详情':'排班详情';$('#swapDetailBody').innerHTML=`<div class="swap-current"><b>${esc(person(e.personId).name)} · ${esc(shift(e.shiftId).name)}</b><span>${esc(e.date)} · ${esc(time(shift(e.shiftId)))}</span></div>${swapDetails(e,editable)}<div class="swap-current-note"><b>当前排班备注</b><p>${esc(e.note||'暂无备注')}</p></div>${data.notes[e.date]?`<div class="swap-current-note"><b>日期备注</b><p>${esc(data.notes[e.date])}</p></div>`:''}`;$('#swapDetailClose').onclick=$('#swapDetailDone').onclick=()=>dialog.close();const again=$('#swapDetailAgain');
  $('#swapDetailBody').onclick=event=>{
    const button=event.target.closest('[data-edit-swap]');
@@ -1143,7 +1143,7 @@ function swaps({query='',kind=''}={}){
     const filtered=records.filter(r=>(!kind||r.type===kind)&&(!q||
       [r.reason,...r.before.map(e=>e.date+' '+e.personName+' '+e.shiftName),...r.after.map(e=>e.personName)].join(' ').includes(q)));
     rows.innerHTML=filtered.length?filtered.map(r=>`<tr>
-      <td>${esc(new Date(r.createdAt).toLocaleString('zh-CN',{hour12:false}))}<br><small>操作人：${esc(r.operator)}</small></td>
+      <td>${esc(new Date(r.createdAt).toLocaleString('zh-CN',{hour12:false}))}<br><small>操作人：${esc(r.operator||'未记录')}</small></td>
       <td><span class="badge ${r.type==='exchange'?'blue':'green'}">${r.type==='exchange'?'互换班次':'替班'}</span></td>
       <td>${swapSourceText(r)?`<div class="swap-source-banner">${esc(swapSourceText(r))}</div>`:''}${r.before.map((b,i)=>`<div class="history-item"><small>${esc(b.date)} · ${esc(b.shiftName)}</small><br><b>${esc(b.personName)} ⇢ ${esc(r.after[i].personName)}</b></div>`).join('')}</td>
       <td class="history-reason">${esc(r.reason)}</td><td><span class="badge green">已生效</span></td>
@@ -1496,6 +1496,71 @@ function holidaysPage(){const y=holidayYear||new Date().getFullYear(),yearInfo=d
  if(isAdmin())$('#holidaySync').onclick=async()=>{const button=$('#holidaySync');button.disabled=true;button.textContent='同步中…';$('#holidaySyncMessage').textContent='正在请求公共节假日数据，请稍候。';try{data=await api('holidays/sync',{year:y});holidaySyncMessage=data.syncResult.message;if(page==='holidays'&&holidayYear===y)holidaysPage();toast(holidaySyncMessage);}catch(error){if(page==='holidays'&&holidayYear===y){holidaySyncMessage=error.message;holidaysPage();}else toast(error.message);}};
  document.querySelectorAll('[data-holiday-date]').forEach(b=>b.onclick=()=>{selected=b.dataset.holidayDate;month=from(selected);view='month';go('calendar');});
 }
+function calendarToolsPanel(){
+  const calendar=data.calendar;
+  if(!calendar)return '';
+  return `<section class="settings-panel calendar-tools-panel" aria-label="当前日历操作">
+    <div class="calendar-tools-name"><small>当前日历</small><h2>${esc(calendar.name)}</h2></div>
+    <div class="settings-actions">
+      <button type="button" class="secondary" id="exportAll">导出排班 CSV</button>
+      ${canManageShiftBindings()?'<button type="button" class="secondary" id="manageShiftBindings">绑定排班人员</button>':''}
+      ${calendar.canEdit?`<button type="button" class="secondary" id="clearRecovery">单月恢复点</button>
+        <button type="button" class="danger" id="clearCalendarData">清除日历数据</button>`:''}
+    </div>
+  </section>`;
+}
+async function exportCalendarFile(button){
+  button.disabled=true;
+  try{
+    const file=await api('calendar-export',undefined,button.dataset.exportCalendar);
+    if(!button.isConnected)return;
+    const safeName=file.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_');
+    const url=URL.createObjectURL(new Blob([JSON.stringify(file)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=`banxu-calendar-${safeName}-${key(new Date())}.json`;
+    try{document.body.append(link);link.click();}
+    finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    toast('已导出日历，请妥善保管包含人员和排班信息的文件');
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+}
+function importCalendarDialog(){
+  const accountId=data.account.id;
+  let file=null;
+  modal('导入日历',`<div class="calendar-import">
+    <p class="hint">选择「导出日历」生成的 JSON 文件。导入后仅自己可见，不继承共享权限或账号绑定。同名日历会自动加序号。</p>
+    <label>日历文件<input id="calendarFile" type="file" accept=".json,application/json" required></label>
+    <div id="calendarFilePreview" aria-live="polite"></div>
+    <label>新日历名称<input id="calendarImportName" maxlength="40" placeholder="选择文件后自动填写" required disabled></label>
+  </div>`,async()=>{
+    if(!file||data?.account.id!==accountId)throw Error('请重新选择日历文件');
+    const name=nameField.value.trim();
+    if(!name)throw Error('请填写日历名称');
+    const result=await api('calendar-import',{...file,name},'');
+    adoptCalendar(result);go('calendar');
+    return {message:'已导入「'+result.calendar.name+'」'};
+  },null,'导入为新日历');
+  const input=$('#calendarFile'),preview=$('#calendarFilePreview'),nameField=$('#calendarImportName'),submit=$('#modalForm button[type=submit]');
+  submit.disabled=true;
+  input.onchange=async()=>{
+    const selected=input.files[0];
+    file=null;submit.disabled=true;nameField.disabled=true;nameField.value='';
+    preview.textContent='';$('#modalError').textContent='';
+    if(!selected)return;
+    try{
+      if(selected.size>32000000)throw Error('文件过大，请选择 32 MB 以内的日历文件');
+      const value=JSON.parse(await selected.text());
+      if(input.files[0]!==selected||!input.isConnected)return;
+      const d=value?.data;
+      if(value?.format!=='banxu-calendar'||value.version!==1||typeof value.name!=='string'||!d||
+        !['people','shifts','entries','overtime','swaps'].every(k=>Array.isArray(d[k])))throw Error('请选择「我的日历」导出的日历文件。系统备份请在「设置 → 数据备份」恢复。');
+      preview.textContent=`${d.people.length} 名人员 · ${d.shifts.length} 个班次 · ${d.entries.length} 条排班 · ${d.overtime.length} 条加班 · ${d.swaps.length} 条换班`;
+      nameField.value=value.name;nameField.disabled=false;file=value;submit.disabled=false;
+    }catch(error){
+      if(input.isConnected&&input.files[0]===selected)$('#modalError').textContent=error instanceof SyntaxError?'文件不是有效的 JSON，请重新选择。':error.message;
+    }
+  };
+}
 function calendars(){
   const all=data.calendars||[],saving=calendarPreferenceSaving===data.account.id;
   const owned=all.filter(c=>c.canManage),joined=all.filter(c=>!c.canManage);
@@ -1508,6 +1573,7 @@ function calendars(){
       ${c.createdAt?`<small>创建于 ${esc(formatTime(c.createdAt))}</small>`:''}
       <div class="calendar-card-actions">
         ${c.id===activeCalendarId?'<span class="badge green">当前日历</span>':`<button class="secondary" data-open-calendar="${id}">打开日历</button>`}
+        <button type="button" class="text-button" data-export-calendar="${id}" aria-label="导出日历「${esc(c.name)}」">导出日历</button>
         ${c.id===data.account.defaultCalendarId?'<span class="badge blue">默认日历</span>':`<button type="button" class="text-button" data-default-calendar="${id}" aria-label="将${esc(c.name)}设为默认日历" ${saving?'disabled':''}>设为默认</button>`}
       </div>
       ${mine?`<div class="calendar-card-actions calendar-owner-tools">
@@ -1518,13 +1584,25 @@ function calendars(){
       </div>`:''}
     </article>`;
   };
-  $('#content').innerHTML=heading('我的日历','新日历默认仅自己可见。通过邀请链接与他人共享。','<button class="primary" id="createCalendar">＋ 新建日历</button>')+
+  $('#content').innerHTML=heading('我的日历','导出日历可在其他账号导入，仅包含你有权查看的日历数据。',`<div class="calendar-file-actions">
+      <button class="secondary" id="importCalendar">导入日历</button>
+      <button class="primary" id="createCalendar">＋ 新建日历</button></div>`)+calendarToolsPanel()+
     `<div class="calendar-section-title">我创建的 <span>${owned.length}</span></div>
       <div class="calendar-card-grid">${owned.map(item).join('')}
         <button class="calendar-card new-calendar-card" id="newCalendar"><span>＋</span><b>新建日历</b><small>创建后可邀请其他人加入</small></button>
       </div>
       <div class="calendar-section-title">与我共享 <span>${joined.length}</span></div>
       ${joined.length?`<div class="calendar-card-grid">${joined.map(item).join('')}</div>`:'<p class="muted-text">打开收到的邀请链接，确认加入后即可在这里查看日历。</p>'}`;
+  $('#importCalendar').onclick=importCalendarDialog;
+  document.querySelectorAll('[data-export-calendar]').forEach(button=>button.onclick=()=>exportCalendarFile(button));
+  if(data.calendar){
+    $('#exportAll').onclick=()=>exportCSV(scheduleRows(),'全部');
+    if(canManageShiftBindings())$('#manageShiftBindings').onclick=shiftBindingDialog;
+    if(data.calendar.canEdit){
+      $('#clearCalendarData').onclick=()=>clearCalendarDialog();
+      $('#clearRecovery').onclick=()=>clearRecoveryDialog();
+    }
+  }
   $('#createCalendar').onclick=$('#newCalendar').onclick=()=>calendarDialog();
   document.querySelectorAll('[data-open-calendar]').forEach(b=>b.onclick=()=>switchCalendar(b.dataset.openCalendar));
   document.querySelectorAll('[data-rename-calendar]').forEach(b=>b.onclick=()=>calendarDialog(owned.find(c=>c.id===b.dataset.renameCalendar)));
@@ -1851,8 +1929,8 @@ function clearCalendarDialog(initialMonth=key(month).slice(0,7)){
   refreshPreview();
 }
 function settings(){
-  const editable=canEditCalendar(),admin=isAdmin(),account=data.account;
-  const calendarName=data.calendar?.name||'暂无日历',rosterSupported=Object.hasOwn(account,'mobileRosterLimit')&&Object.hasOwn(account,'desktopRosterLimit');
+  const admin=isAdmin(),account=data.account;
+  const rosterSupported=Object.hasOwn(account,'mobileRosterLimit')&&Object.hasOwn(account,'desktopRosterLimit');
   $('#content').innerHTML=`<div class="page-heading"><h1>通用</h1></div>
     <div class="settings-layout">
       <section class="settings-panel" aria-labelledby="settingsAccountTitle">
@@ -1865,24 +1943,6 @@ function settings(){
         <div class="settings-actions">
           <button class="secondary" id="password">修改密码</button>
         </div>
-      </section>
-      <section class="settings-panel settings-current-calendar" aria-labelledby="settingsCalendarTitle">
-        <h2 id="settingsCalendarTitle">当前日历</h2>
-        <div class="settings-identity">
-          <span class="settings-avatar settings-avatar-calendar" aria-hidden="true">▦</span>
-          <div class="settings-identity-text"><strong>${esc(calendarName)}</strong></div>
-          <span class="badge ${editable?'green':'gray'}">${!data.calendar?'未选择':editable?'可编辑':'只读'}</span>
-        </div>
-        <div class="settings-actions">
-          ${data.calendar?'<button class="secondary" id="exportAll">导出排班 CSV</button>':''}
-          <button class="secondary" id="manageCalendars">我的日历</button>
-          ${canManageShiftBindings()?'<button type="button" class="secondary" id="manageShiftBindings">绑定排班人员</button>':''}
-        </div>
-        ${editable?`<div class="settings-calendar-cleanup settings-split">
-          <div><strong>数据清理</strong><p>可按月份选择清除范围。</p></div>
-          <div class="settings-actions"><button type="button" class="secondary" id="clearRecovery">单月恢复点</button>
-          <button type="button" class="danger" id="clearCalendarData">清除日历数据</button></div>
-        </div>`:''}
       </section>
       <section class="settings-panel" aria-labelledby="settingsDisplayTitle">
         <h2 id="settingsDisplayTitle">显示偏好</h2>
@@ -1906,13 +1966,6 @@ function settings(){
     if(b.password!==b.confirm)throw new Error('两次输入的密码不一致');
     data=await api('password',b);
   });
-  if($('#exportAll'))$('#exportAll').onclick=()=>exportCSV(scheduleRows(),'全部');
-  $('#manageCalendars').onclick=()=>go('calendars');
-  if(canManageShiftBindings())$('#manageShiftBindings').onclick=shiftBindingDialog;
-  if(editable){
-    $('#clearCalendarData').onclick=()=>clearCalendarDialog();
-    $('#clearRecovery').onclick=()=>clearRecoveryDialog();
-  }
   for(const key of ['mobileRosterLimit','desktopRosterLimit']){
     const control=$('#'+key);
     control.onchange=async()=>{
@@ -2181,6 +2234,7 @@ function backups(){
 }
 const auditActions={
   '/api/login':'登录','/api/logout':'退出登录','/api/password':'修改密码','/api/accounts':'管理账号','/api/preferences':'修改显示偏好',
+  '/api/calendar-export':'导出日历','/api/calendar-import':'导入日历',
   '/api/calendars':'管理日历','/api/entry':'修改排班','/api/overtime':'修改加班','/api/note':'修改备注','/api/swap':'换班操作',
   '/api/person':'管理人员','/api/people-batch':'批量管理人员','/api/people-bulk':'批量调整人员','/api/shift':'管理班次',
   '/api/smart/preview':'预览智能排班','/api/smart/publish':'发布智能排班','/api/demo-clear':'清除排班','/api/calendar-clear-recovery':'单月清理恢复点','/api/shift-bindings':'管理排班人员绑定',

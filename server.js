@@ -92,7 +92,7 @@ const calendarViews = ['month','week','matrix'];
 const validRosterLimit=(value,max)=>Number.isInteger(value)&&value>=1&&value<=max;
 const clean=(s,n=100)=>typeof s==='string'?s.trim().slice(0,n):'';
 function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(value));}
-function read(req,limit=2e6){return new Promise((resolve,reject)=>{let body='';req.on('data',x=>{body+=x;if(body.length>limit){reject(new Error('数据过大'));req.destroy();}});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
+function read(req,limit=2e6){return new Promise((resolve,reject)=>{let body='',size=0;req.setEncoding('utf8');req.on('data',x=>{size+=Buffer.byteLength(x);if(size>limit){reject(new Error('数据过大'));return;}body+=x;});req.on('end',()=>{try{resolve(JSON.parse(body||'{}'));}catch{reject(new Error('数据格式不正确'));}});req.on('error',reject);});}
 function token(req){return /(?:^|;\s*)sid=([a-f0-9]+)/.exec(req.headers.cookie||'')?.[1];}
 const usernameKey=s=>typeof s==='string'?s.trim().toLowerCase():'';
 const validPassword=p=>typeof p==='string'&&p.length>=8&&p.length<=200;
@@ -282,7 +282,10 @@ function displaySwaps({swaps,people,shifts}){
   const label=entry=>({...entry,personName:names.get(entry.personId)??entry.personName,shiftName:labels.get(entry.shiftId)??entry.shiftName});
   return swaps.map(record=>({...record,before:record.before.map(label),after:record.after.map(label)}));
 }
-function publicData(account,calendarId){account=db.accounts.find(a=>a.id===account.id)||account;const scope=scopeFor(account,calendarId||loginCalendar(account));if(calendarId&&!scope)throw new Error('日历不存在或无访问权限');const schedule=!scope?blankSchedule():scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};const defaultCalendarView=calendarViews.includes(account.defaultCalendarView)?account.defaultCalendarView:'month';const calendars=availableCalendars(account),defaultCalendarId=calendars.some(item=>item.id===account.defaultCalendarId)?account.defaultCalendarId:null;return {...schedule,swaps:displaySwaps(schedule),...holidays.publicData(),calendar:scope?calendarInfo(scope):null,calendars,username:account.username,account:{...accountInfo(account),defaultCalendarView,defaultCalendarId,mobileRosterLimit:validRosterLimit(account.mobileRosterLimit,5)?account.mobileRosterLimit:3,desktopRosterLimit:validRosterLimit(account.desktopRosterLimit,30)?account.desktopRosterLimit:null,hasMyShifts:personalShiftScopes(account).length>0},...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
+function visibleSchedule(scope){
+  return !scope?blankSchedule():scope.canEdit?scope.data:{...scope.data,smartExclusions:[],smartRestGroups:[],smartFollowGroups:[],smartMonths:Object.fromEntries(Object.entries(scope.data.smartMonths).map(([month,{exclusions,restGroups,followGroups,followReport,...meta}])=>[month,meta]))};
+}
+function publicData(account,calendarId){account=db.accounts.find(a=>a.id===account.id)||account;const scope=scopeFor(account,calendarId||loginCalendar(account));if(calendarId&&!scope)throw new Error('日历不存在或无访问权限');const schedule=visibleSchedule(scope);const defaultCalendarView=calendarViews.includes(account.defaultCalendarView)?account.defaultCalendarView:'month';const calendars=availableCalendars(account),defaultCalendarId=calendars.some(item=>item.id===account.defaultCalendarId)?account.defaultCalendarId:null;return {...schedule,swaps:displaySwaps(schedule),...holidays.publicData(),calendar:scope?calendarInfo(scope):null,calendars,username:account.username,account:{...accountInfo(account),defaultCalendarView,defaultCalendarId,mobileRosterLimit:validRosterLimit(account.mobileRosterLimit,5)?account.mobileRosterLimit:3,desktopRosterLimit:validRosterLimit(account.desktopRosterLimit,30)?account.desktopRosterLimit:null,hasMyShifts:personalShiftScopes(account).length>0},...(account.role==='admin'?{accounts:db.accounts.map(accountInfo)}:{})};}
 function saveScope(scope,work,points){const next=scope.id===TEAM_CALENDAR?{...db,...scheduleData(work)}:{...db,calendars:db.calendars.map(c=>c.id===scope.id?{...c,data:scheduleData(work)}:c)};if(points!==undefined)next.calendarClearRecovery=points;next.accounts=pruneMissingShiftBindings(next,scope.id,work.people);save(next);db=next;}
 function emptyCalendar(account,includeSelf){return {people:includeSelf?[{id:id(),name:account.name,department:''}]:[],shifts:[{id:id(),name:'白班',start:'08:00',end:'20:00',color:'blue'},{id:id(),name:'夜班',start:'20:00',end:'08:00',color:'purple'},{id:id(),name:'休息',start:'',end:'',color:'gray'}],entries:[],notes:{},swaps:[],smartRoster:[],smartMonths:{},smartExclusions:[],smartRestGroups:[],smartFollowGroups:[]};}
 function snapshot(entry,work){const person=work.people.find(p=>p.id===entry.personId),shift=work.shifts.find(s=>s.id===entry.shiftId);return {id:entry.id,date:entry.date,personId:entry.personId,personName:person?.name||'未知人员',shiftId:entry.shiftId,shiftName:shift?.name||'未知班次',start:shift?.start||'',end:shift?.end||'',note:entry.note||''};}
@@ -307,6 +310,41 @@ const server=http.createServer(async(req,res)=>{
     }
     const t=token(req);let account=currentAccount(t);if(!account)return json(res,401,{error:'请先登录'});audit.account=account;
     if(p==='/api/logout'&&req.method==='POST'){sessions.delete(t);return json(res,200,{ok:true},{'Set-Cookie':deployment.cookie(settings,'',0)});}
+    if(p==='/api/calendar-export'){
+      if(req.method!=='GET')return json(res,405,{error:'请求方式不正确'});
+      const scope=scopeFor(account,req.headers['x-calendar-id']);
+      if(!scope)return json(res,404,{error:'日历不存在或无访问权限'});
+      audit.calendarId=scope.id;
+      const schedule=visibleSchedule(scope);
+      // Swap snapshots describe shifts and people. The operator is a login account.
+      const swaps=schedule.swaps.map(({operator,...record})=>record);
+      return json(res,200,{format:'banxu-calendar',version:1,name:scope.name,exportedAt:new Date().toISOString(),
+        data:{...schedule,swaps}});
+    }
+    if(p==='/api/calendar-import'){
+      if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
+      const file=await read(req,32e6);
+      account=currentAccount(t);
+      if(!account)return json(res,401,{error:'请先登录'});
+      if(file?.format!=='banxu-calendar'||file.version!==1||!clean(file.name,40)||file.name.length>40)
+        return json(res,400,{error:'请选择从「我的日历」导出的班序日历文件'});
+      const owned=db.calendars.filter(c=>c.ownerId===account.id);
+      if(owned.length>=50)return json(res,400,{error:'每个账号最多建立50个日历'});
+      let data;
+      try{data=deployment.importSchedule(file.data);}
+      catch{return json(res,400,{error:'日历内容不完整或格式无效，未导入任何数据'});}
+      // Always create a new private calendar, even when re-importing the same file.
+      const base=file.name.trim(),names=new Set(availableCalendars(account).map(c=>c.name));
+      let name=base;
+      for(let n=2;names.has(name);n++){
+        const suffix='（'+n+'）';
+        name=base.slice(0,40-suffix.length).replace(/[\uD800-\uDBFF]$/,'')+suffix;
+      }
+      const calendar={id:id(),name,ownerId:account.id,kind:'private',createdAt:new Date().toISOString(),data};
+      const next={...db,calendars:[...db.calendars,calendar]};
+      save(next);db=next;audit.calendarId=calendar.id;
+      return json(res,200,publicData(account,calendar.id));
+    }
     if(p==='/api/calendar-invites'){
       if(req.method!=='POST')return json(res,405,{error:'请求方式不正确'});
       const body=await read(req);

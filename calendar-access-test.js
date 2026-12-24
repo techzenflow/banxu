@@ -155,6 +155,47 @@ async function test(){
     const restored=await admin('backups/restore',{file,targetCalendarId:other.calendar.id,currentPassword:password,confirm:true});
     assert.deepEqual(restored.calendarData.notes,file.data.notes);
     assert.equal((await admin('data')).calendars.length,1);
+    const original=await admin('calendars',{action:'create',name:'跨账号排班'});
+    const source=original.calendar.id;
+    const [worker]=original.people,[shift]=original.shifts;
+    await admin('entry',{personId:worker.id,shiftId:shift.id,date:'2031-06-15',note:'正常排班'},source);
+    await admin('overtime',{action:'save',personId:worker.id,date:'2031-06-15',start:'20:30',end:'22:00',note:'加班'},source);
+    await admin('smart/exclusions',{action:'save',personId:worker.id,date:'2031-06-15',roles:['night']},source);
+    await admin('calendars',{action:'share',id:source,name:original.calendar.name,members});
+    const portable=await admin('calendar-export',undefined,source);
+    assert.equal(portable.format,'banxu-calendar');
+    assert.equal(portable.data.smartExclusions.length,1);
+    assert.equal(portable.data.entries.length,1);
+    assert.equal(portable.data.overtime.length,1);
+    for(const value of [adminId,viewerId,source,'"operator"','"members"','"accounts"','"shiftBindings"']){
+      assert.ok(!JSON.stringify(portable).includes(value));
+    }
+    await client()('calendar-export',undefined,source,401);
+    await client()('calendar-import',portable,'',401);
+    await login(viewer,'viewer');
+    assert.deepEqual((await viewer('calendar-export',undefined,source)).data.smartExclusions,[]);
+    await admin('calendars',{action:'share',id:source,name:original.calendar.name,members:[]});
+    await viewer('calendar-export',undefined,source,404);
+    await viewer('calendar-import',file,'',400);
+    await viewer('calendar-import',{...portable,data:{...portable.data,members}},'',400);
+    await viewer('calendar-import',{...portable,data:{...portable.data,people:[]}},'',400);
+    assert.deepEqual((await viewer('data')).calendars,[]);
+    const copy=await viewer('calendar-import',portable);
+    assert.equal(copy.calendar.name,portable.name);
+    assert.notEqual(copy.calendar.id,source);
+    assert.equal(copy.calendar.canManage,true);
+    assert.equal(copy.calendar.memberCount,0);
+    assert.equal(copy.account.hasMyShifts,false);
+    for(const [key,value] of Object.entries(portable.data))assert.deepEqual(copy[key],value);
+    const duplicate=await viewer('calendar-import',portable);
+    assert.equal(duplicate.calendar.name,portable.name+'（2）');
+    await viewer('note',{date:'2031-06-15',note:'独立副本'},copy.calendar.id);
+    assert.equal((await admin('data',undefined,source)).notes['2031-06-15'],undefined);
+    await admin('data',undefined,copy.calendar.id,404);
+    await stop();await start();
+    assert.equal((await login(viewer,'viewer')).calendars.length,2);
+    assert.equal((await viewer('data',undefined,copy.calendar.id)).notes['2031-06-15'],'独立副本');
+    console.log('PASS: portable calendar, read-only export, new ownership, validation, duplicate names and restart.');
     console.log('PASS: empty installation, migration, membership changes, deletion, restart and backup transfer.');
   }finally{
     await stop();
